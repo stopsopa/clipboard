@@ -10,6 +10,9 @@
 # first code signing identity in the keychain is used.
 #
 # The version comes from version.txt, which only release-please changes (see RELEASE.md).
+# The window shows it only in builds of the release pipeline, which sets RELEASE=true:
+#   RELEASE=true /bin/bash scripts/build-app.sh   # window shows e.g. "v0.1.0"
+# Any other build shows "dev", because it may contain changes which are not released yet.
 
 set -e
 
@@ -61,4 +64,7 @@ for KEY in CFBundleShortVersionString CFBundleVersion; do
 done
 codesign --force --sign "${SIGN_IDENTITY}" "${APP}"
 
+if [[ "${RELEASE}" == "true" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :ClipboardVersionLabel v${VERSION}" "${APP}/Contents/Info.plist"
+fi
 echo "Built ${APP} ${VERSION}"

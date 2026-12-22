@@ -170,6 +170,10 @@ struct FailureBanner: View {
 
 struct BottomBar: View {
     @ObservedObject var model: AppModel
+    /// Written into Info.plist by scripts/build-app.sh: the version in released builds, else "dev".
+    private static let version =
+        Bundle.main.object(forInfoDictionaryKey: "ClipboardVersionLabel") as? String ?? "dev"
+
     @ObservedObject var state: PopupState
     let openSettings: () -> Void
 
@@ -191,6 +195,7 @@ struct BottomBar: View {
             .help("Settings, Quit")
             .accessibilityLabel("Settings and Quit")
             if let message = model.databaseError ?? state.notice {
+            Text(Self.version).foregroundStyle(.secondary).fixedSize()
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .lineLimit(1)

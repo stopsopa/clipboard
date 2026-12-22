@@ -83,6 +83,8 @@ jobs:
         run: swift test
 
       - name: build the app
+        env:
+          RELEASE: "true"
         run: /bin/bash scripts/build-app.sh
 
       - name: package the app
