@@ -230,8 +230,8 @@ patterns (exclude wins, empty include = all), timeout (5 s), enabled (the switch
 | search shortcut (⌘F) | search on / off, text items only |
 | ⎋ | close the preview, then the window |
 
-Pin keeps the window open after a paste and after a click elsewhere. The gear in the bottom left corner has
-Settings and Quit; the version label is next to it.
+Pin keeps the window open after a paste and after a click elsewhere. The gear in the bottom left corner opens
+Settings (Quit is in its General tab); the version label is next to it.
 
 ## Things that are easy to break
 
@@ -264,8 +264,8 @@ Settings and Quit; the version label is next to it.
   block or convert images. UI classes are `@MainActor`.
 - **Colours.** Use `Palette` (dynamic colours following the theme), not fixed colours. The theme is applied with
   `NSApp.appearance`; the dark values come from Copy 'Em.
-- **Menu bar icon may be invisible on the user's machine**: Bartender hides it. That is why Quit is also in the
-  gear menu. Don't "fix" it in code.
+- **Menu bar icon may be invisible on the user's machine**: Bartender hides it. That is why Quit is also in
+  Settings > General, which the gear of the popup opens. Don't "fix" it in code.
 - **Bash 3.2.** `/bin/bash` of macOS is old; scripts follow the `bash-scripting` skill.
 
 ## How to extend
@@ -315,7 +315,7 @@ Logic which can live without UI goes to `ClipboardCore` with a test. The app tar
 
 - One click previews and a double click pastes (the plan: one click pastes).
 - Items can be deleted (the plan left deleting out).
-- Added later: theme setting, resize handle, version label, app icon, Quit in the gear menu, the preview beside
+- Added later: theme setting, resize handle, version label, app icon, Quit in Settings > General, the preview beside
   the popup.
 - Added by `EXTENSION.md`: image editor, versions of images, format and resolution in rows, `cpavif_` text.
 - Still left out: quick-paste keys, starred items, filters by app and type, pausing, manual ordering, rich text,

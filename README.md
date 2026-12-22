@@ -48,7 +48,7 @@ No `xattr` needed for an own build. With [xx](https://github.com/stopsopa/xx): `
 | ⌘F (configurable) | search on / off |
 | ⎋ | close |
 
-To quit the app use the gear in the bottom left corner of the window, or the icon in the menu bar.
+To quit the app use the button in Settings > General (the gear in the bottom left corner of the window opens Settings), or the icon in the menu bar.
 
 ## Images
 
