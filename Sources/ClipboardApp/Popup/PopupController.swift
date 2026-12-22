@@ -9,6 +9,7 @@ import SwiftUI
     private let model: AppModel
     private let state = PopupState()
     private let openSettings: (SettingsTab) -> Void
+    private let openEditor: (ItemSummary) -> Void
 
     private let table = HistoryTable()
     private let searchField = NSSearchField()
@@ -18,7 +19,11 @@ import SwiftUI
     private let preview = PreviewPanel()
     private let thumbnails = ThumbnailLoader()
 
+    /// The rows: top-level items, each followed by its versions when it is in `expanded`.
     private var items: [ItemSummary] = []
+    private var expanded: Set<Int64> = []
+    /// An image with versions is deleted by the keyboard only after a second press.
+    private var confirmDeleteID: Int64?
     private var layout: RowLayout
     private var outsideClicks: Any?
     private var subscription: AnyCancellable?
@@ -29,9 +34,13 @@ import SwiftUI
     /// Changes when the window closes, so a script that finishes later pastes nothing.
     private var session = 0
 
-    init(model: AppModel, openSettings: @escaping (SettingsTab) -> Void) {
+    init(
+        model: AppModel, openSettings: @escaping (SettingsTab) -> Void,
+        openEditor: @escaping (ItemSummary) -> Void
+    ) {
         self.model = model
         self.openSettings = openSettings
+        self.openEditor = openEditor
         layout = RowLayout(config: model.config)
         super.init()
         subscription = state.$failure.sink { [weak self] in self?.banner.isHidden = $0 == nil }
@@ -113,16 +122,43 @@ import SwiftUI
     }
 
     private func refresh() {
+        var rows: [ItemSummary] = [], count = 0
         do {
-            items = try model.store?.list(
+            let top = try model.store?.list(
                 sort: model.config.sort, reversed: model.config.sortReversed,
                 search: state.searching ? searchField.stringValue : "") ?? []
+            count = top.count
+            for item in top {
+                rows.append(item)
+                if item.versionCount > 0, expanded.contains(item.id), let store = model.store {
+                    rows += try store.versions(of: item.id)
+                }
+            }
         } catch {
-            items = []
+            rows = []
             state.notice = error.localizedDescription
         }
-        state.count = items.count
+        items = rows
+        state.count = count
         table.reloadData()
+    }
+
+    /// Shows or hides the versions of an image, keeping the selection on the same item.
+    private func setVersionsShown(_ shown: Bool, of id: Int64) {
+        let selected = selectedItem
+        if shown { expanded.insert(id) } else { expanded.remove(id) }
+        refresh()
+        // A selected version disappears with the list it was in: its image takes the selection.
+        let target = !shown && selected?.parentID == id ? id : selected?.id
+        select(items.firstIndex { $0.id == target } ?? 0)
+    }
+
+    /// After the editor saved a version: the list with that version selected, ready to paste.
+    func reveal(_ version: Int64, in parent: Int64) {
+        expanded.insert(parent)
+        if panel.isVisible { refresh() }
+        show()
+        if let row = items.firstIndex(where: { $0.id == version }) { select(row) }
     }
 
     private var selectedItem: ItemSummary? {
@@ -144,19 +180,31 @@ import SwiftUI
 
     private func selectionChanged() {
         state.selectedMime = selectedItem?.mime
+        if confirmDeleteID != nil && confirmDeleteID != selectedItem?.id {
+            confirmDeleteID = nil
+            state.notice = nil
+        }
         if preview.isVisible && preview.itemID != selectedItem?.id { showPreview() }
     }
 
-    /// One click previews, two paste. The short wait keeps the preview from flashing on a
-    /// double click.
+    /// One click previews a text or opens the editor for an image, two paste. The short
+    /// wait keeps a double click from doing the first as well.
     @objc private func clicked() {
         guard items.indices.contains(table.clickedRow) else { return }
-        let id = items[table.clickedRow].id
+        let item = items[table.clickedRow], id = item.id
         let wasShown = idShownBeforeClick == id
         pendingPreview?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, panel.isVisible, selectedItem?.id == id else { return }
-            if wasShown { preview.close() } else { showPreview() }
+            if item.isImage {
+                preview.close()
+                if !state.pinned { close() }
+                openEditor(item)
+            } else if wasShown {
+                preview.close()
+            } else {
+                showPreview()
+            }
         }
         pendingPreview = work
         DispatchQueue.main.asyncAfter(deadline: .now() + min(0.25, NSEvent.doubleClickInterval), execute: work)
@@ -175,6 +223,17 @@ import SwiftUI
         refresh()
         // The next item takes the place of the deleted one, so the list doesn't jump.
         select(row)
+    }
+
+    private func deleteByKey(_ item: ItemSummary) {
+        if item.versionCount > 0 && confirmDeleteID != item.id {
+            confirmDeleteID = item.id
+            state.notice = "Press ⌫ again to delete this image with its \(item.versionCount) versions."
+            return
+        }
+        confirmDeleteID = nil
+        state.notice = nil
+        delete(item.id)
     }
 
     // MARK: Keyboard
@@ -208,7 +267,11 @@ import SwiftUI
             if preview.isVisible { preview.close() } else { showPreview() }
         case kVK_Delete where !typingInSearch, kVK_ForwardDelete where !typingInSearch:
             // Holding the key must not wipe the history.
-            if !event.isARepeat, let item = selectedItem { delete(item.id) }
+            if !event.isARepeat, let item = selectedItem { deleteByKey(item) }
+        case kVK_RightArrow where !typingInSearch:
+            if let item = selectedItem, item.versionCount > 0 { setVersionsShown(true, of: item.id) }
+        case kVK_LeftArrow where !typingInSearch:
+            if let item = selectedItem { setVersionsShown(false, of: item.parentID ?? item.id) }
         default:
             return false
         }
@@ -384,9 +447,16 @@ extension PopupController: NSTableViewDataSource, NSTableViewDelegate {
         let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? ItemCell ?? ItemCell()
         cell.identifier = identifier
         let id = items[row].id
-        cell.configure(items[row], layout: layout, store: store, loader: thumbnails) { [weak self] in
-            self?.delete(id)
-        }
+        // A version shows no button of its own, the list is closed at its image.
+        let owner = items[row].parentID ?? id
+        cell.configure(
+            items[row], layout: layout, store: store, loader: thumbnails,
+            expanded: expanded.contains(id),
+            onToggleVersions: { [weak self] in
+                guard let self else { return }
+                setVersionsShown(!expanded.contains(owner), of: owner)
+            },
+            onDelete: { [weak self] in self?.delete(id) })
         return cell
     }
 

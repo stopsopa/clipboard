@@ -5,9 +5,10 @@ import Combine
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private lazy var monitor = PasteboardMonitor(model: model)
-    private lazy var popup = PopupController(model: model) { [weak self] tab in
-        self?.settings.show(tab)
-    }
+    private lazy var popup = PopupController(
+        model: model, openSettings: { [weak self] tab in self?.settings.show(tab) },
+        openEditor: { [weak self] item in self?.openEditor(item) })
+    private var editors: [EditorWindowController] = []
     private lazy var settings = SettingsWindow(model: model) { [weak self] recording in
         self?.setHotKey(active: !recording)
     }
@@ -43,6 +44,26 @@ import Combine
         if old.openShortcut != model.config.openShortcut { setHotKey(active: true) }
         if old.theme != model.config.theme { NSApp.appearance = model.config.theme.appearance }
         popup.configChanged(from: old)
+    }
+
+    private func openEditor(_ item: ItemSummary) {
+        if let open = editors.first(where: { $0.itemID == item.id }) { return open.show() }
+        guard let store = model.store else { return }
+        // The editor activates this app. After saving, the app the user came from gets the
+        // keyboard back, so the new version can be pasted into it from the list.
+        let previous = NSWorkspace.shared.frontmostApplication
+        let editor = EditorWindowController(
+            item: item, store: store,
+            onSaved: { [weak self] version, parent in
+                previous?.activate()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    self?.popup.reveal(version, in: parent)
+                }
+            },
+            onClose: { [weak self] closed in self?.editors.removeAll { $0 === closed } })
+        guard let editor else { return }
+        editors.append(editor)
+        editor.show()
     }
 
     private func setHotKey(active: Bool) {

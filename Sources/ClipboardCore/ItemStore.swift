@@ -26,6 +26,11 @@ public struct ItemSummary: Equatable, Sendable, Identifiable {
     public let transformError: String?
     /// Together with `id` identifies an item for good: SQLite gives ids of deleted items again.
     public let createdAt: Int64
+    public let byteSize: Int
+    /// Set for a version of an image: the item it was made from.
+    public let parentID: Int64?
+    /// How many versions this item has.
+    public let versionCount: Int
 
     public var isImage: Bool { mime.hasPrefix("image/") }
 }
@@ -46,7 +51,8 @@ public final class ItemStore: Sendable {
     }
 
     /// Saves content, or moves the identical existing item to the top. Then removes the
-    /// least recently used items above `limit` (0 = unlimited).
+    /// least recently used items above `limit` (0 = unlimited). Versions are not counted and
+    /// leave together with their image.
     @discardableResult
     public func add(
         _ content: ClipContent, sourceApp: String?, transformError: String? = nil, limit: Int
@@ -76,6 +82,21 @@ public final class ItemStore: Sendable {
         try queue.write { try Self.trim($0, limit: limit) }
     }
 
+    private static let summaryColumns = """
+        id, mime, substr(text, 1, 4000) AS start, width, height, source_app, transform_error, created_at,
+        byte_size, parent_id, (SELECT count(*) FROM items v WHERE v.parent_id = items.id) AS versions
+        """
+
+    private static func summary(_ row: Row) -> ItemSummary {
+        ItemSummary(
+            id: row["id"], mime: row["mime"], textStart: row["start"],
+            width: row["width"], height: row["height"],
+            sourceApp: row["source_app"], transformError: row["transform_error"],
+            createdAt: row["created_at"], byteSize: row["byte_size"],
+            parentID: row["parent_id"], versionCount: row["versions"])
+    }
+
+    /// The history without versions of images, those come from `versions(of:)`.
     public func list(sort: SortOrder, reversed: Bool = false, search: String = "") throws -> [ItemSummary] {
         let down = reversed ? "ASC" : "DESC"
         let up = reversed ? "DESC" : "ASC"
@@ -88,20 +109,43 @@ public final class ItemStore: Sendable {
             "text IS NULL, substr(text, 1, 200) COLLATE "
                 + DatabaseCollation.localizedCaseInsensitiveCompare.name + " \(up), id \(up)"
         }
-        let filter = search.isEmpty ? "" : "WHERE text IS NOT NULL AND contains_text(text, ?)"
+        let filter = search.isEmpty ? "" : "AND text IS NOT NULL AND contains_text(text, ?)"
         return try queue.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT id, mime, substr(text, 1, 4000) AS start, width, height, source_app, transform_error,
-                       created_at
-                FROM items \(filter) ORDER BY \(order)
+                SELECT \(Self.summaryColumns) FROM items WHERE parent_id IS NULL \(filter) ORDER BY \(order)
                 """, arguments: search.isEmpty ? [] : [search]
-            ).map { row in
-                ItemSummary(
-                    id: row["id"], mime: row["mime"], textStart: row["start"],
-                    width: row["width"], height: row["height"],
-                    sourceApp: row["source_app"], transformError: row["transform_error"],
-                    createdAt: row["created_at"])
-            }
+            ).map(Self.summary)
+        }
+    }
+
+    /// Versions of an image saved by the editor, newest first.
+    public func versions(of parent: Int64) throws -> [ItemSummary] {
+        try queue.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT \(Self.summaryColumns) FROM items WHERE parent_id = ? ORDER BY created_at DESC, id DESC
+                """, arguments: [parent]
+            ).map(Self.summary)
+        }
+    }
+
+    /// Saves an edited image under `parent`, which must be a top-level item. Both move to
+    /// the top of "most recently used".
+    @discardableResult
+    public func addVersion(_ image: ClipContent, parent: Int64) throws -> Int64 {
+        let time = now()
+        return try queue.write { db in
+            let id = try Int64.fetchOne(db, sql: """
+                INSERT INTO items (mime, data, hash, byte_size, width, height,
+                                   created_at, last_used_at, parent_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at
+                RETURNING id
+                """, arguments: [
+                    image.mime, image.data, Self.hash(image, parent: parent), image.data.count,
+                    image.width, image.height, time, time, parent,
+                ])!
+            try db.execute(sql: "UPDATE items SET last_used_at = ? WHERE id = ?", arguments: [time, parent])
+            return id
         }
     }
 
@@ -123,6 +167,10 @@ public final class ItemStore: Sendable {
             try db.execute(
                 sql: "UPDATE items SET last_used_at = ?, paste_count = paste_count + 1 WHERE id = ?",
                 arguments: [time, id])
+            // A pasted version takes the image it belongs to to the top with it.
+            try db.execute(
+                sql: "UPDATE items SET last_used_at = ? WHERE id = (SELECT parent_id FROM items WHERE id = ?)",
+                arguments: [time, id])
         }
     }
 
@@ -131,7 +179,7 @@ public final class ItemStore: Sendable {
     }
 
     public func count() throws -> Int {
-        try queue.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM items") ?? 0 }
+        try queue.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM items WHERE parent_id IS NULL") ?? 0 }
     }
 
     /// Replaces the contents of `other` with this history.
@@ -143,12 +191,15 @@ public final class ItemStore: Sendable {
         guard limit > 0 else { return }
         try db.execute(sql: """
             DELETE FROM items WHERE id IN (
-              SELECT id FROM items ORDER BY last_used_at DESC, id DESC LIMIT -1 OFFSET ?)
+              SELECT id FROM items WHERE parent_id IS NULL
+              ORDER BY last_used_at DESC, id DESC LIMIT -1 OFFSET ?)
             """, arguments: [limit])
     }
 
-    private static func hash(_ content: ClipContent) -> String {
+    /// Versions include their parent, so a version may equal another item or version.
+    private static func hash(_ content: ClipContent, parent: Int64? = nil) -> String {
         var hasher = SHA256()
+        if let parent { hasher.update(data: Data("version of \(parent)\u{0}".utf8)) }
         hasher.update(data: Data(content.mime.utf8))
         hasher.update(data: Data([0]))
         hasher.update(data: content.data)

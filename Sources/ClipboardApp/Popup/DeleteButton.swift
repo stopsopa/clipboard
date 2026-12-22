@@ -5,7 +5,14 @@ import AppKit
 /// Moving the mouse away cancels.
 final class DeleteButton: NSView {
     static let idleWidth: CGFloat = 24
-    private static let confirmWidth: CGFloat = 62
+    /// The question shown after the first click, e.g. when more than the row itself goes.
+    var question = "Delete?" { didSet { needsDisplay = true } }
+
+    private var title: NSAttributedString {
+        NSAttributedString(string: question, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white,
+        ])
+    }
     private static let height: CGFloat = 22
 
     private enum State { case idle, hovered, confirming }
@@ -28,7 +35,7 @@ final class DeleteButton: NSView {
 
     /// Stays at the right edge of the row and grows to the left when asking.
     func place(in row: NSRect) {
-        let width = state == .confirming ? Self.confirmWidth : Self.idleWidth
+        let width = state == .confirming ? ceil(title.size().width) + 20 : Self.idleWidth
         frame = NSRect(
             x: row.maxX - RowLayout.margin - 5 - width, y: row.midY - Self.height / 2, width: width, height: Self.height)
     }
@@ -76,9 +83,7 @@ final class DeleteButton: NSView {
         case .confirming:
             NSColor.systemRed.setFill()
             background.fill()
-            let text = NSAttributedString(string: "Delete?", attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white,
-            ])
+            let text = title
             let size = text.size()
             text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
         }

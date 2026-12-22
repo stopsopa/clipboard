@@ -81,15 +81,20 @@ struct RowLayout {
 
 /// Draws one history item. Every line is cut at the edge, so the row height is predictable.
 final class ItemCell: NSView {
+    /// Versions of an image are moved to the right under it.
+    private static let versionIndent: CGFloat = 28
+
     private var item: ItemSummary?
     private var rowLayout: RowLayout?
     private var thumbnail: NSImage?
+    private let versionsButton = VersionsButton()
     private let deleteButton = DeleteButton()
 
     override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        addSubview(versionsButton)
         addSubview(deleteButton)
     }
 
@@ -98,14 +103,18 @@ final class ItemCell: NSView {
 
     override func layout() {
         super.layout()
+        versionsButton.place(in: bounds)
         deleteButton.place(in: bounds)
     }
 
     func configure(
         _ item: ItemSummary, layout: RowLayout, store: ItemStore, loader: ThumbnailLoader,
-        onDelete: @escaping () -> Void
+        expanded: Bool, onToggleVersions: @escaping () -> Void, onDelete: @escaping () -> Void
     ) {
+        versionsButton.configure(count: item.versionCount, expanded: expanded)
+        versionsButton.onToggle = onToggleVersions
         deleteButton.reset()
+        deleteButton.question = item.versionCount == 0 ? "Delete?" : "Delete with \(item.versionCount) versions?"
         deleteButton.onDelete = onDelete
         self.item = item
         rowLayout = layout
@@ -113,7 +122,8 @@ final class ItemCell: NSView {
         toolTip = item.transformError.map { "Saved without transformation.\n\($0)" }
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
-        setAccessibilityLabel(item.isImage ? "Image" : layout.previewLines(item).joined(separator: "\n"))
+        setAccessibilityLabel(
+            item.isImage ? "Image, \(Self.info(item))" : layout.previewLines(item).joined(separator: "\n"))
         if item.isImage {
             loader.load(item, size: layout.thumbnailSize(item), store: store) { [weak self] image in
                 guard self?.item?.id == item.id else { return }
@@ -124,11 +134,20 @@ final class ItemCell: NSView {
         needsDisplay = true
     }
 
+    /// Format, resolution and file size of an image, e.g. "AVIF   2222 × 1740   43 KB".
+    static func info(_ item: ItemSummary) -> String {
+        let format = item.mime.split(separator: "/").last.map { $0.uppercased() } ?? ""
+        let size = ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file)
+        return "\(format)   \(item.width ?? 0) × \(item.height ?? 0)   \(size)"
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let item, let layout = rowLayout else { return }
         let warningWidth: CGFloat = item.transformError == nil ? 0 : 22
+        let indent = item.parentID == nil ? 0 : Self.versionIndent
         var area = bounds.insetBy(dx: RowLayout.margin + 8, dy: RowLayout.padding)
-        area.size.width -= DeleteButton.idleWidth + 4
+        area.origin.x += indent
+        area.size.width -= indent + DeleteButton.idleWidth + 4
 
         if warningWidth > 0, let icon = NSImage(
             systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Script failed")?
@@ -146,6 +165,17 @@ final class ItemCell: NSView {
             } else {
                 NSColor.quaternaryLabelColor.setFill()
                 frame.fill()
+            }
+
+            let info = NSAttributedString(string: Self.info(item), attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                .foregroundColor: Palette.icon,
+            ])
+            let infoSize = info.size()
+            let right = area.maxX - warningWidth - (item.versionCount > 0 ? VersionsButton.width + 6 : 0)
+            // Left out when the window is too narrow to show it next to the picture.
+            if right - infoSize.width > frame.maxX + 12 {
+                info.draw(at: NSPoint(x: right - infoSize.width, y: bounds.midY - infoSize.height / 2))
             }
             return
         }

@@ -85,6 +85,13 @@ enum Database {
                 CREATE INDEX items_paste_count ON items(paste_count);
                 """)
         }
+        // Versions of an image saved by the editor point to the image they were made from.
+        migrator.registerMigration("v2") { db in
+            try db.execute(sql: """
+                ALTER TABLE items ADD COLUMN parent_id INTEGER REFERENCES items(id) ON DELETE CASCADE;
+                CREATE INDEX items_parent_id ON items(parent_id);
+                """)
+        }
         return migrator
     }
 }
