@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.6.0](https://github.com/stopsopa/clipboard/compare/v0.5.0...v0.6.0) (2026-12-22)
+
+
+### Features
+
+* **cpavif:** find the stored image when its cpavif_ text is copied, and drop the quality setting ([41d4f86](https://github.com/stopsopa/clipboard/commit/41d4f8661b49621a5d89f392e207dbb654be5bf0))
+* **editor:** close the image editor with esc ([2ad5e0e](https://github.com/stopsopa/clipboard/commit/2ad5e0eecc321ebfe490537fe95f387ff6d21089))
+* **popup:** show the mime type on the right of the tab bar in the preview of a text ([3167863](https://github.com/stopsopa/clipboard/commit/31678634181e578af62e509eb967c1a8b1f0718e))
+* **settings:** keep the settings in ~/.clipboard/config.yaml and make the dark theme the default ([8cdce2b](https://github.com/stopsopa/clipboard/commit/8cdce2b8e11d0ccc92399d31104643d320bc964c))
+* **settings:** show file paths with ~ and add buttons which copy them short or absolute ([77b4424](https://github.com/stopsopa/clipboard/commit/77b442495026962b4a6788ba37657204c3074325))
+* **settings:** show the tooltip of the copy path buttons at once and light them up under the mouse ([a9a454a](https://github.com/stopsopa/clipboard/commit/a9a454ad7f0cf1880ad8f3ada391f581f2fdf9a3))
+* **settings:** watch the settings file instead of polling it, with a switch and a log in settings ([96d82c6](https://github.com/stopsopa/clipboard/commit/96d82c6d86f517c9cc6b114f64f4932d513bd3b8))
+* **transformers:** add a script which replaces em dashes with hyphens ([9aae1a9](https://github.com/stopsopa/clipboard/commit/9aae1a9a678a79db442c3e2cd0051ef0acbd1371))
+* **transformers:** keep script paths with ~ in settings and show how to register the em dash script ([5ae3abd](https://github.com/stopsopa/clipboard/commit/5ae3abd7de6d8d752c2d0e13c2d01b726c2e59a2))
+
 ## [0.5.0](https://github.com/stopsopa/clipboard/compare/v0.4.0...v0.5.0) (2026-12-22)
 
 
