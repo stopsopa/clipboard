@@ -8,9 +8,9 @@ import Combine
     private lazy var popup = PopupController(
         model: model, openSettings: { [weak self] tab in self?.settings.show(tab) },
         openEditor: { [weak self] item in self?.openEditor(item) })
-    private let toast = ImageToast()
+    private let floatingImage = FloatingImage()
     private lazy var selection = SelectionWatcher { [weak self] image, point in
-        self?.toast.show(image, title: "Selected image", near: point)
+        self?.floatingImage.show(image, title: "Selected image", near: point)
     }
     private var editors: [EditorWindowController] = []
     private lazy var settings = SettingsWindow(model: model) { [weak self] recording in
@@ -27,7 +27,7 @@ import Combine
 
         model.onHistoryChange = { [weak self] in self?.popup.historyChanged() }
         model.onTokenCopied = { [weak self] image in
-            self?.toast.show(image, title: "Saved as image", near: NSEvent.mouseLocation)
+            self?.floatingImage.show(image, title: "Saved as image", near: NSEvent.mouseLocation)
         }
         selection.setEnabled(model.config.previewSelectedTokens)
         model.onConfigChange = { [weak self] old in self?.configChanged(from: old) }
