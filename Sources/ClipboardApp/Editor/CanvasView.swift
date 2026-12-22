@@ -391,7 +391,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case kVK_Return where model.tool == .crop, kVK_ANSI_KeypadEnter where model.tool == .crop:
             model.applyCrop()
         case kVK_Escape:
-            if model.tool == .crop { model.tool = .select } else { model.select(nil) }
+            // Steps back one thing at a time: the crop frame, then the selection, then the window
+            // (which asks first when there are changes).
+            if model.tool == .crop { model.tool = .select }
+            else if model.selectedID != nil { model.select(nil) }
+            else { window?.performClose(nil) }
         default:
             super.keyDown(with: event)
         }

@@ -5,6 +5,8 @@ stays.
 
 ## What it is
 
+
+
 Normally the image of a `cpavif_` text is shown after the text is **copied**. With this switch on, it is
 enough to **select** the text (double click, or drag) in another app: a small window with the image appears at
 the mouse. Nothing is saved to the history, and the clipboard is not touched.

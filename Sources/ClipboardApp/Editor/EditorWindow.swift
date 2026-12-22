@@ -5,6 +5,12 @@ import SwiftUI
 /// The image editor: opened from an image in the history, saves the result as a version of
 /// that image. Unlike the popup it is a normal window which activates the app, because the
 /// text tool needs the keyboard and the window has to stay open next to other apps.
+/// Esc closes the editor also when the keyboard is in a slider or a button and not in the
+/// canvas, which handles Esc itself. Closing asks first when there are changes.
+private final class EscClosingWindow: NSWindow {
+    override func cancelOperation(_ sender: Any?) { performClose(nil) }
+}
+
 @MainActor final class EditorWindowController: NSObject, NSWindowDelegate {
     let itemID: Int64
     let window: NSWindow
@@ -44,7 +50,7 @@ import SwiftUI
         let size = CGSize(
             width: min(max(CGFloat(image.width) / 2 + 60, 820), screen.width * 0.85),
             height: min(max(CGFloat(image.height) / 2 + 200, 560), screen.height * 0.85))
-        window = NSWindow(
+        window = EscClosingWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Edit Image"
