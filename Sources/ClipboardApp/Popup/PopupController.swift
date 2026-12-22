@@ -295,7 +295,8 @@ import SwiftUI
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
         table.allowsTypeSelect = false
-        table.allowsEmptySelection = true
+        // A click below the last row must not drop the selection, the keys work on it.
+        table.allowsEmptySelection = false
         table.focusRingType = .none
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.dataSource = self
