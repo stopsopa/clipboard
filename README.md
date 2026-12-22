@@ -40,6 +40,7 @@ No `xattr` needed for an own build. With [xx](https://github.com/stopsopa/xx): `
 | ↑ ↓ | select |
 | ↩, or click the left third of a row | paste; for an image a small menu asks how (↑ ↓ ↩, or 1 2 3, ⎋ cancels) |
 | Space, or click the middle of a row | full preview on / off |
+| ⇥ | in the preview of a text: switch between the text as it is and rendered as Markdown |
 | E, or click the right third of an image | open the image editor |
 | double click outside the left third | paste |
 | → ← | show / hide the versions of an image |

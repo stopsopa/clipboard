@@ -49,6 +49,8 @@ import SwiftUI
         super.init()
         subscription = state.$failure.sink { [weak self] in self?.banner.isHidden = $0 == nil }
         pasteMenu.onChoose = { [weak self] in self?.choosePasteMode($0) }
+        preview.showsMarkdown = model.config.previewMarkdown
+        preview.onTabChange = { [weak self] in self?.model.config.previewMarkdown = $0 }
     }
 
     // MARK: Showing and closing
@@ -300,6 +302,8 @@ import SwiftUI
             if let item = selectedItem, item.versionCount > 0 { setVersionsShown(true, of: item.id) }
         case kVK_LeftArrow where !typingInSearch:
             if let item = selectedItem { setVersionsShown(false, of: item.parentID ?? item.id) }
+        case kVK_Tab where preview.hasTabs:
+            preview.toggleTab()
         case kVK_ANSI_E where !typingInSearch:
             if let item = selectedItem { edit(item) }
         default:

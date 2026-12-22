@@ -65,6 +65,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `TransformPipeline.swift` | `Transformer` (the config of one script) and the chain of them |
 | `ImageCodec.swift` | `ImageFormat` (avif, jpeg, png), decode, scale, encode |
 | `Annotations.swift` | `Annotation` (a shape drawn in the editor), `ShapeRenderer` (draw, flatten into pixels), `CropMath` |
+| `MarkdownRenderer.swift` | Markdown → styled text for the preview. Parsing is Foundation's `AttributedString(markdown:)`, no library; this adds fonts, indents, bullets, table columns |
 | `CpavifToken.swift` | image ⇄ `cpavif_...` text, with limits for decoding |
 
 ### ClipboardApp
@@ -83,7 +84,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `Popup/PopupBars.swift` | SwiftUI: top bar, failure banner, bottom bar, `IconButtonStyle` |
 | `Popup/RowView.swift` | `RowLayout`, `ItemCell` (drawing of a row), thumbnails, selection |
 | `Popup/DeleteButton.swift` | the "x" of a row with the "Delete?" confirmation |
-| `Popup/PreviewPanel.swift` | full text or large image, beside the popup |
+| `Popup/PreviewPanel.swift` | full text (tabs: Text / Markdown, the choice is `Config.previewMarkdown`) or large image, beside the popup |
 | `Popup/ResizeGrip.swift` | the handle in the bottom right corner |
 | `Popup/PasteMenu.swift` | `ImagePasteMode` and the menu asking how to paste an image |
 | `Popup/VersionsButton.swift` | the "▸ 3" button of an image with versions |
@@ -220,6 +221,7 @@ patterns (exclude wins, empty include = all), timeout (5 s), enabled (the switch
 | ↑ ↓ | select |
 | ↩, or a click on the left third of a row | paste; an image first shows the paste menu |
 | Space, or a click on the middle of a row | preview on / off |
+| ⇥ while a text is previewed | switch the tab Text / Markdown |
 | E, or a click on the right third of an image | open the editor |
 | double click outside the left third | paste |
 | → ← | show / hide the versions of the selected image |

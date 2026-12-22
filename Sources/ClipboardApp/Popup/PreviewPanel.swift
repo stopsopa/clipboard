@@ -12,10 +12,54 @@ import ClipboardCore
     /// The item on display, nil when closed.
     private(set) var itemID: Int64?
 
+    /// A text has two tabs: as it is, and rendered as Markdown. The choice stays for the next text.
+    var showsMarkdown = false
+    /// Called when the user has switched the tab.
+    var onTabChange: ((Bool) -> Void)?
+    /// True while a text is on display, so there are tabs to switch.
+    var hasTabs: Bool { isVisible && text != nil }
+    private var text: String?
+    private weak var textView: NSTextView?
+    private lazy var tabs: NSSegmentedControl = {
+        let control = NSSegmentedControl(
+            labels: ["Text", "Markdown"], trackingMode: .selectOne, target: self, action: #selector(tabClicked))
+        control.controlSize = .small
+        control.toolTip = "Switch with the Tab key"
+        return control
+    }()
+
+    /// The Tab key of the history window.
+    func toggleTab() {
+        guard hasTabs else { return }
+        setMarkdown(!showsMarkdown)
+    }
+
+    @objc private func tabClicked() { setMarkdown(tabs.selectedSegment == 1) }
+
+    private func setMarkdown(_ on: Bool) {
+        showsMarkdown = on
+        showText()
+        onTabChange?(on)
+    }
+
+    private func showText() {
+        guard let textView, let text else { return }
+        tabs.selectedSegment = showsMarkdown ? 1 : 0
+        let content = showsMarkdown
+            ? MarkdownRenderer.render(text, fontSize: 14)
+            : NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                .foregroundColor: NSColor.labelColor,
+            ])
+        textView.textStorage?.setAttributedString(content)
+        textView.scroll(.zero)
+    }
+
     var isVisible: Bool { itemID != nil }
 
     @objc func close() {
         itemID = nil
+        text = nil
         panel.orderOut(nil)
     }
 
@@ -25,8 +69,9 @@ import ClipboardCore
         let view: NSView, size: CGSize
         if let text = content.text {
             size = CGSize(width: min(900, area.width), height: min(700, area.height))
-            view = textView(text)
+            view = textArea(text)
         } else {
+            self.text = nil
             let width = CGFloat(max(1, content.width ?? 1)), height = CGFloat(max(1, content.height ?? 1))
             let scale = min(1, area.width / width, area.height / height)
             size = CGSize(width: max(240, width * scale), height: max(160, height * scale))
@@ -86,17 +131,39 @@ import ClipboardCore
         container.addSubview(button)
     }
 
-    private func textView(_ text: String) -> NSView {
+    /// A bar with the tabs, and the text below it.
+    private func textArea(_ text: String) -> NSView {
         let scroll = NSTextView.scrollableTextView()
         scroll.drawsBackground = false
         if let view = scroll.documentView as? NSTextView {
             view.isEditable = false
             view.drawsBackground = false
-            view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-            view.textColor = .labelColor
             view.textContainerInset = NSSize(width: 12, height: 12)
-            view.string = text
+            textView = view
         }
-        return scroll
+        self.text = text
+
+        let bar = ColorView(Palette.header)
+        let area = NSView()
+        for view in [bar, scroll] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            area.addSubview(view)
+        }
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(tabs)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: area.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 36),
+            tabs.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
+            tabs.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+        ])
+        showText()
+        return area
     }
 }
