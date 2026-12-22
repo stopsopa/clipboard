@@ -303,6 +303,17 @@ import SwiftUI
         let panel = PopupPanel(content: stack, resizable: true)
         panel.minSize = NSSize(width: 360, height: 240)
         panel.delegate = self
+        if let background = panel.contentView {
+            let grip = ResizeGrip { [weak self] in self?.saveSize() }
+            grip.translatesAutoresizingMaskIntoConstraints = false
+            background.addSubview(grip)
+            NSLayoutConstraint.activate([
+                grip.widthAnchor.constraint(equalToConstant: ResizeGrip.size),
+                grip.heightAnchor.constraint(equalToConstant: ResizeGrip.size),
+                grip.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+                grip.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            ])
+        }
         panel.onKey = { [weak self] in self?.handleKey($0) ?? false }
         return panel
     }
@@ -343,7 +354,9 @@ extension PopupController: NSSearchFieldDelegate {
 extension PopupController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { closeUnlessPinned() }
 
-    func windowDidEndLiveResize(_ notification: Notification) {
+    func windowDidEndLiveResize(_ notification: Notification) { saveSize() }
+
+    private func saveSize() {
         model.config.popupWidth = panel.frame.width
         model.config.popupHeight = panel.frame.height
     }

@@ -157,7 +157,8 @@ struct BottomBar: View {
             Text(state.count == 1 ? "1 item" : "\(state.count) items").foregroundStyle(.secondary)
         }
         .font(.system(size: 11))
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, ResizeGrip.size + 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
