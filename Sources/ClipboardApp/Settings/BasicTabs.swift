@@ -127,6 +127,8 @@ struct GeneralTab: View {
                             .id("log")
                     }
                     .frame(height: 84)
+                    // The form around it must not scroll (`fitsWindow`), this log must.
+                    .scrollDisabled(false)
                     .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
                     // The newest line is the last one.
                     .onChange(of: model.settingsLog, initial: true) { scroll.scrollTo("log", anchor: .bottom) }
@@ -146,6 +148,7 @@ struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+        .fitsWindow()
         .onAppear {
             limit = model.config.itemLimit
             launchAtLogin = Permissions.loginItemEnabled
@@ -249,6 +252,7 @@ struct ShortcutsTab: View {
             }
         }
         .formStyle(.grouped)
+        .fitsWindow()
     }
 }
 
@@ -311,6 +315,7 @@ struct AppearanceTab: View {
             }
         }
         .formStyle(.grouped)
+        .fitsWindow()
     }
 }
 
@@ -339,6 +344,7 @@ struct PermissionsTab: View {
                 }
             }
             .formStyle(.grouped)
+            .fitsWindow()
         }
     }
 

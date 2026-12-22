@@ -95,7 +95,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `FloatingImage.swift` | a small resizable window with a picture at the mouse, closed with x or Esc; never takes the keyboard |
 | `FileWatcher.swift` | reports changes of one file (in-place writes and replaced files), used for the settings file |
 | `SelectionWatcher.swift` | experimental: reads the selection of other apps to find a `cpavif_` text |
-| `Settings/*.swift` | the Settings window, one view per tab |
+| `Settings/*.swift` | the Settings window, one view per tab. Own tab bar (a segmented picker), not `TabView`: the window height follows the form of the selected tab, which must end with `.fitsWindow()` to report its height (`SettingsWindow.fit`). Measuring inside the system `TabView` oscillated |
 
 ## Data
 

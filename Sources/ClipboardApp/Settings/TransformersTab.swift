@@ -58,6 +58,7 @@ struct TransformersTab: View {
                 }
             }
             .formStyle(.grouped)
+            .fitsWindow()
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { model.hasUnseenFailure = false }
