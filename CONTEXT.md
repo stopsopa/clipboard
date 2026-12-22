@@ -4,7 +4,8 @@ What this app is, how the code is laid out, and how to change it without breakin
 break. Read this before touching the code. Rules for working in the repository (style, commits, allowed commands)
 are in `AGENTS.md`, user-facing usage is in `README.md`, releasing is in `RELEASE.md`.
 
-`PLAN.md` is the original plan and is partly outdated (see "Differences from PLAN.md" at the end). This file wins.
+`PLAN.md` is the original plan and is partly outdated (see "Differences from PLAN.md" at the end). `EXTENSION.md`
+is the plan of the image editor, versions and the `cpavif_` text, with the decisions taken. This file wins.
 
 ## What the app does
 
@@ -14,6 +15,8 @@ Clipboard is a multi-clipboard for macOS, a replacement for Copy 'Em:
 - a global shortcut (default ⌘`) opens the history in a floating window at the mouse
 - the user picks an item and the app pastes it into the app they were working in
 - user-defined scripts ("transformers") can change the content when pasting or when copying
+- images can be annotated, cropped, scaled and re-encoded in an editor; the result is a "version" of the image
+- an image can travel as text (`cpavif_` + an AVIF file in base62) and is recognised again when copied
 - menu bar app without a Dock icon (`LSUIElement`), not sandboxed, not for the App Store
 
 Requires macOS 15.4+ (first version with `NSPasteboard.accessBehavior`), Apple silicon.
@@ -60,6 +63,9 @@ around it (Info.plist, icon, version label) and signs it.
 | `MimeRule.swift` | include / exclude glob patterns for MIME types |
 | `ScriptRunner.swift` | runs one script: stdin in, stdout out, timeout, limits |
 | `TransformPipeline.swift` | `Transformer` (the config of one script) and the chain of them |
+| `ImageCodec.swift` | `ImageFormat` (avif, jpeg, png), decode, scale, encode |
+| `Annotations.swift` | `Annotation` (a shape drawn in the editor), `ShapeRenderer` (draw, flatten into pixels), `CropMath` |
+| `CpavifToken.swift` | image ⇄ `cpavif_...` text, with limits for decoding |
 
 ### ClipboardApp
 
@@ -79,11 +85,17 @@ around it (Info.plist, icon, version label) and signs it.
 | `Popup/DeleteButton.swift` | the "x" of a row with the "Delete?" confirmation |
 | `Popup/PreviewPanel.swift` | full text or large image, beside the popup |
 | `Popup/ResizeGrip.swift` | the handle in the bottom right corner |
+| `Popup/VersionsButton.swift` | the "▸ 3" button of an image with versions |
+| `Editor/EditorModel.swift` | state of the editor: shapes, crop, undo, export settings, background encoding |
+| `Editor/CanvasView.swift` | the drawing area: mouse → shapes, moves, crop frame, text field |
+| `Editor/EditorWindow.swift` | the editor window, its toolbar and export controls (SwiftUI), Save |
+| `FloatingImage.swift` | a small resizable window with a picture at the mouse, closed with x or Esc; never takes the keyboard |
+| `SelectionWatcher.swift` | experimental: reads the selection of other apps to find a `cpavif_` text |
 | `Settings/*.swift` | the Settings window, one view per tab |
 
 ## Data
 
-One table, schema in `Database.swift` (migration `v1`):
+One table, schema in `Database.swift` (migrations `v1` and `v2`):
 
 ```sql
 CREATE TABLE items (
@@ -99,16 +111,25 @@ CREATE TABLE items (
   last_used_at INTEGER NOT NULL, -- ms, copied or pasted
   paste_count INTEGER NOT NULL DEFAULT 0,
   transform_error TEXT,          -- message of a failed on-copy script
+  parent_id INTEGER REFERENCES items(id) ON DELETE CASCADE,  -- v2: set for a version of an image
   CHECK ((text IS NULL) <> (data IS NULL))
 );
 ```
+
+Versions (rows with `parent_id`), made by the editor:
+
+- One level only: editing a version saves a sibling. `ItemStore.addVersion` expects a top-level parent.
+- `list` returns top-level items with `versionCount`, `versions(of:)` returns the versions, newest first.
+- They don't count towards the item limit and are deleted with their image (foreign key cascade).
+- Their `hash` includes the id of the parent, so a version may equal another item.
+- Saving or pasting a version moves its image to the top of "most recently used".
 
 - Copying content which already exists updates `last_used_at` of its row (moves it to the top).
 - Retention: after every add the least recently used rows above `Config.itemLimit` are deleted (0 = unlimited).
 - Rollback journal, not WAL, so the history is a single file. File mode `0600`. `secure_delete = ON`.
 - A missing file is an error, never silently recreated. A SQLite file of another app is refused.
 - Search uses the SQL function `contains_text` because `LIKE` ignores case only for ASCII.
-- **Schema change = a new `registerMigration("v2")`**. Never edit `v1`: users have files created by it.
+- **Schema change = a new `registerMigration("v3")`**. Never edit `v1` or `v2`: users have files created by them.
 
 Settings are not in the database: `Config` is stored as one JSON value in `UserDefaults` (domain
 `com.stopsopa.clipboard`, key `config`). `Config.load()` merges saved keys over the defaults, so a new field with
@@ -131,12 +152,40 @@ Order of types in `TypeDetector.read`, first match wins:
 
 The MIME type of an image comes from its bytes (ImageIO), not from the pasteboard label.
 
+A copied text which is exactly one valid `cpavif_` token is stored as the image it contains
+(`TypeDetector.resolve` → `CpavifToken.decode`), and `FloatingImage` shows it at the mouse until it is closed. The system clipboard is
+not changed. Spaces and line breaks inside a token are ignored (wrapped lines), but the bytes must be exactly
+one AVIF file, so a token inside other text stays text. Base62 (digits and letters only) is used because `-`,
+`+` and `/` of base64 end a word in many apps and a double click selected only a piece; the first format
+(URL-safe base64) is still read.
+
 ### Paste
 
 In `PopupController.paste`: load the content, run the on-paste scripts (background thread), write the result to
 the clipboard with the marker type, `markPasted`, hide the panel (or hand the keyboard back when pinned), then
 after 80 ms post ⌘V with `CGEvent`. Without the Accessibility permission the item is only copied and the window
 says so.
+
+For an image, `Paster.representations` adds the plain text `cpavif_...` next to the image types when
+`Config.pasteImageAsText` is on (the "cpavif" switch in the top bar). The target app picks what it takes. The
+text is always AVIF: other formats are converted at `Config.tokenQuality`.
+
+### Image editor
+
+A click on an image row calls `AppDelegate.openEditor` → `EditorWindowController`. All state is in `EditorModel`:
+
+- `shapes` (`[Annotation]`) and `crop` are in pixels of the **original** image with the origin top left, so a
+  crop never moves a shape and undo is a plain snapshot of both.
+- `CanvasView` maps view points to image pixels (`toImage`, `toView`) and draws with `ShapeRenderer.draw`, the
+  same code `ShapeRenderer.flatten` uses for the saved file.
+- Crop: the frame keeps its ratio (`CropMath.drag` with `ratio`), Shift passes `nil`. ↩ applies, ⎋ cancels.
+- Every change schedules a background encode (`scheduleEncode`), its result feeds "Result: 38 KB" and the
+  part of the canvas right of the comparison bar (`EditorModel.compare`, remembered in `Config.editorCompare`,
+  hidden while cropping).
+- Save: `EditorModel.export` → `ItemStore.addVersion` → the window closes → the app the user came from is
+  activated again → `PopupController.reveal` shows the list with the new version selected.
+
+WebP is not offered: macOS can read it but not write it, it would need libwebp as a dependency.
 
 ### Transformers
 
@@ -162,8 +211,10 @@ patterns (exclude wins, empty include = all), timeout (5 s), enabled (the switch
 | global shortcut | open / close |
 | ↑ ↓ | select |
 | ↩ or double click | paste |
-| Space or one click | preview on / off |
-| ⌫ ⌦ | delete the selected item at once (key repeat ignored) |
+| Space, or one click on a text | preview on / off |
+| one click on an image | open the editor |
+| → ← | show / hide the versions of the selected image |
+| ⌫ ⌦ | delete the selected item at once (key repeat ignored); an image with versions needs a second press |
 | "x" in a row | first click asks "Delete?", second deletes |
 | search shortcut (⌘F) | search on / off, text items only |
 | ⎋ | close the preview, then the window |
@@ -176,6 +227,10 @@ Settings and Quit; the version label is next to it.
 - **The popup never activates the app.** `PopupPanel` is a `.nonactivatingPanel` which becomes key, so the app
   the user works in stays frontmost and receives ⌘V. Don't call `NSApp.activate` for the popup, don't turn it
   into a normal window. All keys go through `PopupPanel.onKey` → `PopupController.handleKey`.
+- **The editor is the opposite**: a normal window which activates the app (the text tool needs the keyboard).
+  That is why the frontmost app is remembered before it opens and activated again after Save, before the popup
+  is shown; otherwise a paste from the list would go nowhere.
+- **`Shape` is taken.** The core type is called `Annotation` because `Shape` clashes with SwiftUI in the app.
 - **Signing and permissions.** macOS ties Accessibility and "Paste from Other Apps" to the code signature.
   `build-app.sh` signs with the first identity of the keychain so local rebuilds keep the permissions. Released
   builds are ad-hoc signed: permissions have to be granted again after every update (see `RELEASE.md`).
@@ -213,20 +268,24 @@ Settings and Quit; the version label is next to it.
 | new permission | check and link in `Permissions.swift`, row in `PermissionsTab` |
 | new icon | `stopsopa_icons` skill; svg files go to `Resources/icons`, listed in `ai.md` |
 | app icon | change the svg or `scripts/make-icon.swift`, run it, commit `Resources/AppIcon.icns` |
+| new editor tool | case in `EditorTool`, drawing in `ShapeRenderer`, mouse handling in `CanvasView.mouseDown` / `mouseDragged` |
+| new output format | case in `ImageFormat` and `ImageCodec.encode`; the picker lists all cases |
 | new xx command | `xx.ts`, following the `xx` skill |
 
 Logic which can live without UI goes to `ClipboardCore` with a test. The app target has no tests.
 
 ## Testing
 
-- `swift test`: the store, type detection, MIME rules, the script runner and the pipeline (18 tests).
+- `swift test`: the store with versions and the upgrade of an old database, type detection, MIME rules, the
+  script runner and the pipeline, the image codec, flattening of shapes, crop math, the `cpavif_` token (34 tests).
 - The UI has no automated tests. It was checked by building a throwaway copy of the app whose `main.swift` fills
   a temporary database, drives `PopupController` with synthetic key and mouse events and saves snapshots with
   `cacheDisplay`. If you do that: make the test window unable to take the keyboard (`canBecomeKey` false,
   activation policy `.prohibited`, `alphaValue = 0`), otherwise it steals the user's keystrokes; use a temporary
   database, never the user's; don't touch `dist/` or the running app, the user is using them.
 - Not coverable that way, ask the user to try: the real ⌘V into another app, the global shortcut, permissions,
-  hover and cursor, the save dialog.
+  hover and cursor, the save dialog, which representation other apps take from a paste with image and text, the
+  preview of a selected `cpavif_` text (`SelectionWatcher`).
 
 ## Version and release
 
@@ -244,4 +303,6 @@ Logic which can live without UI goes to `ClipboardCore` with a test. The app tar
 - Items can be deleted (the plan left deleting out).
 - Added later: theme setting, resize handle, version label, app icon, Quit in the gear menu, the preview beside
   the popup.
-- Still left out: quick-paste keys, starred items, filters by app and type, pausing, manual ordering, rich text.
+- Added by `EXTENSION.md`: image editor, versions of images, format and resolution in rows, `cpavif_` text.
+- Still left out: quick-paste keys, starred items, filters by app and type, pausing, manual ordering, rich text,
+  WebP output, freehand drawing.

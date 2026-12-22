@@ -1,7 +1,8 @@
 # Clipboard
 
 A multi-clipboard for macOS. It saves copied text and images to a SQLite file you choose, shows the history at the
-mouse with a global shortcut, and can pass content through your own scripts.
+mouse with a global shortcut, and can pass content through your own scripts. Images can be annotated, cropped
+and re-encoded in a built-in editor, and travel as text through places which take only text.
 
 Requires macOS 15.4 or newer, Apple silicon.
 
@@ -38,12 +39,31 @@ No `xattr` needed for an own build. With [xx](https://github.com/stopsopa/xx): `
 | ⌘` (configurable) | open or close the window |
 | ↑ ↓ | select |
 | ↩ or double click | paste |
-| Space or click | full preview on / off |
+| Space, or click on a text | full preview on / off |
+| click on an image | open the image editor |
+| → ← | show / hide the versions of an image |
 | ⌫ or ⌦ | delete the selected item (✕ in the row asks first) |
 | ⌘F (configurable) | search on / off |
 | ⎋ | close |
 
 To quit the app use the gear in the bottom left corner of the window, or the icon in the menu bar.
+
+## Images
+
+Image rows show the format, the resolution and the file size.
+
+**Editor.** A click on an image opens it in a window with tools: line, arrow, rectangle, oval, text, crop, colour,
+thickness, undo. Crop keeps the ratio, Shift frees it; Shift also makes lines straight and rectangles square.
+Below the image: format (AVIF, JPEG, PNG), quality and size, with the resulting dimensions and file size shown
+while you drag. A vertical bar over the image compares both: left of it the image as edited, right of it the
+encoded result; drag it, its place is remembered for the next image, like the size and place of the editor window. Nothing is stored until **Save as Version** (⌘S): the result is added under the original as a
+version, the original stays untouched. Versions are listed with → and hidden with ←.
+
+**Images as text.** Pasting an image also offers it as the text `cpavif_` followed by an AVIF file written with digits and letters only (base62), so a double click
+selects all of it; the app you
+paste into decides whether it takes the image or the text. Switch it off with "cpavif" in the top bar of the
+window. Copying such a text anywhere saves it to the history as an image again, also when it was wrapped into several
+lines. A small window shows the image at the mouse: resize it to see details, close it with its x or Esc.
 
 ## Transformer scripts
 

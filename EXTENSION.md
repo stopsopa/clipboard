@@ -1,7 +1,27 @@
 # Extension: image editor, sub-images and the `cpavif_` string
 
-A plan to discuss, nothing here is implemented. It extends the app described in `CONTEXT.md`. Open decisions are
-collected in "Questions" at the end, each with a recommendation.
+The plan of the image editor, versions of images and the `cpavif_` text. **It is implemented**, with the
+recommended answer taken for every question at the end; "Status" lists what differs from the plan. How the code
+is organised is described in `CONTEXT.md`.
+
+## Status
+
+| part | state |
+| --- | --- |
+| format, resolution and size in image rows | done |
+| versions (sub-images) with the sublist | done; shown with → or the "▸ 3" button of the row |
+| editor: line, arrow, rectangle, oval, text, crop, colour, thickness, undo | done; the button is called "Save as Version" |
+| export: quality, size, format, live result | done for AVIF, JPEG, PNG. **WebP is left out** (question 1) |
+| comparison bar over the image: edited left, encoded result right | done, added after the plan; starts 10 % from the right, its place is remembered |
+| `cpavif_` text on paste, image from a copied text | done; switch "cpavif" in the top bar, quality in Settings. **Base62 instead of base64** (section 4 below is outdated in this): digits and letters only, so a double click selects the whole text; spaces and line breaks inside are ignored |
+| preview at the mouse when a token was copied (A) | done |
+| preview of a selected token through Accessibility (C) | done as an experiment, off by default (Settings > General). Not yet tried in real apps |
+| macOS Service (B) | not done |
+| freehand drawing | not done (question 3) |
+
+Automated tests cover the codec, the shapes, crop, the token and the database. The windows were driven with
+synthetic mouse and key events. Not tried by hand: the editor with a real mouse, what other apps take from a paste
+which has both the image and the text, and the preview of a selection.
 
 ## What is wanted
 
