@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/stopsopa/clipboard/compare/v0.4.0...v0.5.0) (2026-12-22)
+
+
+### Features
+
+* **popup:** open settings straight from the gear and move quit to the general tab of settings ([efbf414](https://github.com/stopsopa/clipboard/commit/efbf414109138efc0f185015ff52abdb30dc8661))
+* **release:** add README.txt with the xattr command to the dmg ([7cd5019](https://github.com/stopsopa/clipboard/commit/7cd5019f83157e84f6a2d8839804a6aa5eca7fd7))
+* **settings:** open the settings window larger and remember its size and position ([7bbde8a](https://github.com/stopsopa/clipboard/commit/7bbde8a46800bf9278cb8b9647003d8276ead974))
+
+
+### Bug Fixes
+
+* **settings:** add a gap between the title bar and the tab bar of the settings window ([5f2a1d0](https://github.com/stopsopa/clipboard/commit/5f2a1d07bc1eb1430f11136d6196a06109ee48c7))
+
 ## [0.4.0](https://github.com/stopsopa/clipboard/compare/v0.3.0...v0.4.0) (2026-12-22)
 
 
