@@ -82,6 +82,12 @@ cat <<EEE
 
   Clipboard: multi-clipboard for macOS (Swift)
 
+  xx run    build + start in background, for everyday use
+            again: builds, then replaces the running app (never two), history and settings stay
+  xx dev    faster debug build, stays in this terminal, ctrl+c quits the app
+  xx stop   quit the app
+  xx build  only build, not needed before run / dev
+
   usage, keys, script contract : README.md
   how to release               : RELEASE.md
   built app                    : dist/Clipboard.app
@@ -122,6 +128,14 @@ fi
 open -W --stdout "\${LOG}" --stderr "\${LOG}" dist/Clipboard.app
 `,
       description: `debug build, run it attached to this terminal (its output is shown here), ctrl+c quits the app`,
+    },
+    [`stop`]: {
+      command: `
+set -e
+${stopApp}
+echo "app is not running"
+`,
+      description: `quit the app, no matter if started with run or dev`,
     },
     [`test`]: {
       command: `
