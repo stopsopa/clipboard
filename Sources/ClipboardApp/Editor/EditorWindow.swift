@@ -18,9 +18,10 @@ import SwiftUI
     private let onClose: (EditorWindowController) -> Void
     private var saved = false
 
-    /// Nil when the item is not an image which can be decoded.
+    /// Nil when the item is not an image which can be decoded. `compare` is the place of the
+    /// comparison bar, `onCompare` gets it when the user moves the bar.
     init?(
-        item: ItemSummary, store: ItemStore,
+        item: ItemSummary, store: ItemStore, compare: Double, onCompare: @escaping (Double) -> Void,
         onSaved: @escaping (_ version: Int64, _ parent: Int64) -> Void,
         onClose: @escaping (EditorWindowController) -> Void
     ) {
@@ -31,7 +32,8 @@ import SwiftUI
         self.store = store
         self.onSaved = onSaved
         self.onClose = onClose
-        model = EditorModel(image: image, originalBytes: content.data.count)
+        model = EditorModel(image: image, originalBytes: content.data.count, compare: compare)
+        model.onCompareChanged = onCompare
         canvas = CanvasView(model: model)
 
         // Sized for the image at half its pixels (the usual retina screenshot), within the screen.
@@ -159,12 +161,12 @@ struct EditorView: View {
                 }
                 .fixedSize()
                 Text("Quality").padding(.leading, 8)
-                Slider(value: $model.quality, in: 5...99, step: 1) { model.showsEncoded = $0 }
+                Slider(value: $model.quality, in: 5...99, step: 1)
                     .frame(minWidth: 60, maxWidth: 200)
                     .disabled(!model.format.hasQuality)
                 Text("\(Int(model.quality))").monospacedDigit().frame(width: 24, alignment: .trailing)
                 Text("Size").padding(.leading, 8)
-                Slider(value: $model.scale, in: 10...100, step: 1) { model.showsEncoded = $0 }
+                Slider(value: $model.scale, in: 10...100, step: 1)
                     .frame(minWidth: 60, maxWidth: 200)
                 Text("\(Int(model.scale)) %").monospacedDigit().frame(width: 44, alignment: .trailing)
                 Text(dimensions).monospacedDigit().foregroundStyle(.secondary).fixedSize()

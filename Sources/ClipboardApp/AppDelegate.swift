@@ -62,7 +62,9 @@ import Combine
         // keyboard back, so the new version can be pasted into it from the list.
         let previous = NSWorkspace.shared.frontmostApplication
         let editor = EditorWindowController(
-            item: item, store: store,
+            item: item, store: store, compare: model.config.editorCompare,
+            // The same place of the comparison bar for the next image.
+            onCompare: { [weak self] in self?.model.config.editorCompare = $0 },
             onSaved: { [weak self] version, parent in
                 previous?.activate()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {

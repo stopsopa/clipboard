@@ -70,8 +70,12 @@ struct Unchecked<Value>: @unchecked Sendable {
     @Published var format = ImageFormat.avif { didSet { scheduleEncode() } }
     /// What Save would write now. Lags a moment behind the controls.
     @Published private(set) var encoded: Encoded?
-    /// True while a slider is dragged: the canvas then shows `encoded` instead of the original.
-    @Published var showsEncoded = false
+    /// Where the comparison bar stands, from 0 (left edge) to 1 (right edge). Left of it the
+    /// canvas shows the image as it is edited, right of it `encoded`: what the chosen format,
+    /// quality and size make of it.
+    @Published var compare: Double
+    /// Called when the user has moved the bar, to remember the place for the next window.
+    var onCompareChanged: ((Double) -> Void)?
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published var error: String?
@@ -83,9 +87,10 @@ struct Unchecked<Value>: @unchecked Sendable {
     private var generation = 0
     private let encoder = DispatchQueue(label: "clipboard.editor.encode", qos: .userInitiated)
 
-    init(image: CGImage, originalBytes: Int) {
+    init(image: CGImage, originalBytes: Int, compare: Double = 0.9) {
         self.image = image
         self.originalBytes = originalBytes
+        self.compare = min(max(compare, 0), 1)
         full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         // Screenshots of retina screens are large, a fixed thickness would be a hairline on them.
         let side = CGFloat(max(image.width, image.height))

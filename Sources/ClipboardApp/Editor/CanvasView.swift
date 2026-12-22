@@ -12,6 +12,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case move(UUID, last: CGPoint, started: Bool)
         case endpoint(UUID, isStart: Bool, started: Bool)
         case crop(CropHandle, from: CGRect, at: CGPoint)
+        case compare
     }
 
     private let model: EditorModel
@@ -56,6 +57,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: model.tool == .select ? .arrow : .crosshair)
+        if let bar = compareGrip { addCursorRect(bar, cursor: .resizeLeftRight) }
     }
 
     // MARK: Geometry: points of the view <-> pixels of the image
@@ -92,6 +94,15 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         CGRect(origin: toView(rect.origin), size: CGSize(width: rect.width * zoom, height: rect.height * zoom))
     }
 
+    /// The strip around the comparison bar which takes the mouse. No bar while cropping:
+    /// its handle would sit on the handles of the crop frame.
+    private var compareGrip: CGRect? {
+        guard model.tool != .crop else { return nil }
+        let frame = displayRect
+        return CGRect(
+            x: frame.minX + frame.width * model.compare - 7, y: frame.minY, width: 14, height: frame.height)
+    }
+
     private func imagePoint(_ event: NSEvent) -> CGPoint {
         toImage(convert(event.locationInWindow, from: nil))
     }
@@ -106,11 +117,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         Self.checker.setFill()
         frame.fill()
 
-        if model.showsEncoded, let result = model.encoded?.image {
-            draw(result, in: frame, context)
-            return
-        }
-
         context.saveGState()
         context.clip(to: frame)
         draw(model.image, in: toView(model.full), context)
@@ -120,8 +126,50 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         ShapeRenderer.draw(model.shapes)
         context.restoreGState()
 
+        drawComparison(in: frame, context)
         drawSelection()
         drawCropFrame(in: frame)
+    }
+
+    /// Right of the bar: the encoded result, to judge what quality and size cost.
+    private func drawComparison(in frame: CGRect, _ context: CGContext) {
+        guard let grip = compareGrip else { return }
+        let x = grip.midX
+        if let result = model.encoded?.image {
+            context.saveGState()
+            context.clip(to: CGRect(x: x, y: frame.minY, width: frame.maxX - x, height: frame.height))
+            Self.checker.setFill()
+            frame.fill()
+            draw(result, in: frame, context)
+            context.restoreGState()
+        }
+
+        NSColor.black.withAlphaComponent(0.55).setFill()
+        NSRect(x: x - 1.5, y: frame.minY, width: 3, height: frame.height).fill(using: .sourceOver)
+        NSColor.white.setFill()
+        NSRect(x: x - 0.5, y: frame.minY, width: 1, height: frame.height).fill()
+        let knob = NSBezierPath(ovalIn: NSRect(x: x - 11, y: frame.midY - 11, width: 22, height: 22))
+        knob.fill()
+        NSColor.black.withAlphaComponent(0.55).setStroke()
+        knob.stroke()
+        let arrows = NSAttributedString(string: "◂▸", attributes: [
+            .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.black, .kern: -1,
+        ])
+        let size = arrows.size()
+        arrows.draw(at: NSPoint(x: x - size.width / 2, y: frame.midY - size.height / 2))
+
+        // Captions, as long as there is room for them on their side of the bar.
+        for (text, left) in [("edited", true), ("result", false)] {
+            let caption = NSAttributedString(string: text, attributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.white,
+            ])
+            let width = caption.size().width + 10
+            guard left ? x - frame.minX > width + 8 : frame.maxX - x > width + 8 else { continue }
+            let box = NSRect(x: left ? x - width - 6 : x + 6, y: frame.minY + 6, width: width, height: 16)
+            NSColor.black.withAlphaComponent(0.55).setFill()
+            NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
+            caption.draw(at: NSPoint(x: box.minX + 5, y: box.minY + 1.5))
+        }
     }
 
     /// The view is flipped, so an image has to be turned to stand upright.
@@ -181,6 +229,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) {
         commitText()
         window?.makeFirstResponder(self)
+        // The comparison bar goes before the tools: it lies over everything.
+        if compareGrip?.contains(convert(event.locationInWindow, from: nil)) == true { return drag = .compare }
         let point = imagePoint(event), zoom = zoom
         func near(_ other: CGPoint, _ distance: CGFloat) -> Bool {
             hypot(point.x - other.x, point.y - other.y) <= distance / zoom
@@ -230,6 +280,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         switch drag {
         case .none:
             break
+        case .compare:
+            let frame = displayRect
+            let x = convert(event.locationInWindow, from: nil).x
+            model.compare = min(max((x - frame.minX) / frame.width, 0), 1)
         case .create(let id):
             model.update(id) { $0.end = Self.constrain(point, from: $0.start, kind: $0.kind, shift) }
         case .endpoint(let id, let isStart, let started):
@@ -260,6 +314,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
            hypot(shape.end.x - shape.start.x, shape.end.y - shape.start.y) < 3 / zoom {
             model.undo()
         }
+        if case .compare = drag { model.onCompareChanged?(model.compare) }
         drag = .none
     }
 

@@ -17,6 +17,8 @@ struct Config: Codable, Equatable {
     var tokenQuality = 60
     /// Experimental: show the image when such a text is selected in another app.
     var previewSelectedTokens = false
+    /// Place of the comparison bar in the image editor, 0 = left edge, 1 = right edge.
+    var editorCompare = 0.9
     var previewLines = 3
     var thumbnailWidth = 400
     var thumbnailHeight = 120
