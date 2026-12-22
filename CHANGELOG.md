@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/stopsopa/clipboard/compare/v0.2.0...v0.3.0) (2026-12-22)
+
+
+### Features
+
+* add an image editor which saves versions of an image ([8ea6e18](https://github.com/stopsopa/clipboard/commit/8ea6e18137c0d00bbf754428fd1a0dc3932ea0cd))
+* **cpavif:** keep the preview of a copied image open until it is closed ([9833e58](https://github.com/stopsopa/clipboard/commit/9833e58dda043f991a7d5b6d2911cd82aaff7713))
+* **editor:** compare the edited image with the encoded result using a draggable bar ([5271aa0](https://github.com/stopsopa/clipboard/commit/5271aa0dd94008f73a31ae99ebba11b67aec60f3))
+* **editor:** remember the size and place of the editor window ([26718f0](https://github.com/stopsopa/clipboard/commit/26718f04d26403103c3c4a95034f6b536d27b95d))
+* paste images also as cpavif_ text and turn copied cpavif_ text into images ([199727f](https://github.com/stopsopa/clipboard/commit/199727fa01d97b4293c81fbf34117c90c25e1fa0))
+* **popup:** ask how to paste an image: as an image, a file path or cpavif_ text ([dca116b](https://github.com/stopsopa/clipboard/commit/dca116b6fd43929c4071761eb15dde1d15add71c))
+
+
+### Bug Fixes
+
+* **cpavif:** write the text with digits and letters only, so a double click selects all of it ([d21786f](https://github.com/stopsopa/clipboard/commit/d21786f6e40ff9fd32e659c20c5648f53d08fb5f))
+
 ## [0.2.0](https://github.com/stopsopa/clipboard/compare/v0.1.0...v0.2.0) (2026-12-22)
 
 
