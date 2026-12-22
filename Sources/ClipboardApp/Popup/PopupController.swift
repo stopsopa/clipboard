@@ -293,7 +293,7 @@ import SwiftUI
         stack.orientation = .vertical
         stack.spacing = 0
         stack.distribution = .fill
-        for (view, height) in [(top, 38.0), (searchRow, 34), (banner, 92), (bottom, 26)] {
+        for (view, height) in [(top, 38.0), (searchRow, 34), (banner, 92), (bottom, 38)] {
             view.heightAnchor.constraint(equalToConstant: height).isActive = true
         }
         for view in stack.arrangedSubviews {

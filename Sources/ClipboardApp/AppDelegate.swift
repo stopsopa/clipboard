@@ -53,11 +53,13 @@ import Combine
 
     private func makeStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        // A fixed name lets macOS and menu bar managers remember where the user put it.
+        item.autosaveName = "Clipboard"
         let menu = NSMenu()
         menu.addItem(withTitle: "Show Clipboard", action: #selector(showPopup), keyEquivalent: "")
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Clipboard", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         for entry in menu.items where entry.action != #selector(NSApplication.terminate) {
             entry.target = self
         }

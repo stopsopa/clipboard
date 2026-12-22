@@ -143,10 +143,22 @@ struct BottomBar: View {
 
     var body: some View {
         HStack {
-            Button(action: openSettings) { Image(systemName: "gearshape.fill") }
-                .buttonStyle(.plain)
-                .help("Settings")
-                .accessibilityLabel("Settings")
+            // Quit is here too, because menu bar managers often hide the icon in the menu bar.
+            Menu {
+                Button("Settings…", action: openSettings)
+                Divider()
+                Button("Quit Clipboard") { NSApp.terminate(nil) }
+            } label: {
+                Image(systemName: "gearshape.fill").font(.system(size: 14))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            // Same width as the close button above, so both icons share one vertical axis.
+            .frame(width: 16)
+            .help("Settings, Quit")
+            .accessibilityLabel("Settings and Quit")
             if let message = model.databaseError ?? state.notice {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)

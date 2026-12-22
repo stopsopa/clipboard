@@ -27,6 +27,8 @@ described in [RELEASE.md](RELEASE.md).
 | ⌘F (configurable) | search on / off |
 | ⎋ | close |
 
+To quit the app use the gear in the bottom left corner of the window, or the icon in the menu bar.
+
 ## Transformer scripts
 
 Add them in Settings > Transformers. Enabled scripts run from top to bottom and each gets the previous one's output.
