@@ -8,6 +8,7 @@ public enum TransformPhase: String, Codable, CaseIterable, Sendable {
 public struct Transformer: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var label = ""
+    /// May start with "~/" for the home folder.
     public var path = ""
     public var phase = TransformPhase.paste
     public var include: [String] = []

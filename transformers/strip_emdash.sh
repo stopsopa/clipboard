@@ -2,6 +2,14 @@
 # Why: texts written by AI models are full of em dashes, which most people never type.
 # stdin: clipboard text, stdout: new text. Suggested include rule: text/*
 #
+# Register it in ~/.clipboard/config.yaml (or in Settings > Transformers), "~" is the home folder:
+#
+#   transformers:
+#     - label: "Strip em dash"
+#       path: "~/Workspace/STOPSOPA__clipboard/STOPSOPA__clipboard/transformers/strip_emdash.sh"
+#       run: paste
+#       only_for: "text/*"
+#
 # Spaces around the dash stay as they are:
 #   printf 'one — two—three\n' | /bin/bash transformers/strip_emdash.sh    # one - two-three
 #

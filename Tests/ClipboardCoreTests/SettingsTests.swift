@@ -29,7 +29,7 @@ import Testing
         file.theme = "light"
         file.showSelectedCpavif = true
         file.watchConfig = false
-        var script = Transformer(label: "Trim \"it\" # not a comment", path: "/Users/somebody/bin/trim.sh")
+        var script = Transformer(label: "Trim \"it\" # not a comment", path: "~/bin/trim.sh")
         script.phase = .copy
         script.include = ["text/*", "image/png"]
         script.timeout = 2.5
@@ -70,7 +70,7 @@ import Testing
         expected.theme = "light"
         expected.database = "/Users/somebody/x.db"
         #expect(file.transformers.count == 2)
-        #expect(file.transformers[0].path == "/Users/somebody/it's.sh" && file.transformers[0].phase == .copy)
+        #expect(file.transformers[0].path == "~/it's.sh" && file.transformers[0].phase == .copy)
         #expect(file.transformers[0].timeout == 5 && file.transformers[0].enabled)
         #expect(file.transformers[1].label == "second")
         expected.transformers = file.transformers

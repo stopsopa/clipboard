@@ -249,7 +249,8 @@ public struct SettingsFile: Equatable, Sendable {
             let (text, line) = entry
             switch key {
             case "label": script.label = text
-            case "path": script.path = expand(text, home: home)
+            // Kept with "~", as the Settings window shows it; the runner resolves it.
+            case "path": script.path = abbreviate(text, home: home)
             case "run":
                 guard let phase = TransformPhase(rawValue: text) else {
                     throw ParseError(line: line, message: "run must be paste or copy")

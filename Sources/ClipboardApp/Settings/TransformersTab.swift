@@ -128,7 +128,10 @@ private struct TransformerEditor: View {
 
     private func choose() {
         let panel = NSOpenPanel()
-        if panel.runModal() == .OK, let path = panel.url?.path { transformer.path = path }
+        if panel.runModal() == .OK, let path = panel.url?.path {
+            // Written with "~" for the home folder, the form the settings file uses too.
+            transformer.path = SettingsFile.abbreviate(path, home: NSHomeDirectory())
+        }
     }
 
     /// Runs the script even when it is switched off or its rules exclude text.
