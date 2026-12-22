@@ -69,7 +69,7 @@ import ClipboardCore
         let view: NSView, size: CGSize
         if let text = content.text {
             size = CGSize(width: min(900, area.width), height: min(700, area.height))
-            view = textArea(text)
+            view = textArea(text, mime: content.mime)
         } else {
             self.text = nil
             let width = CGFloat(max(1, content.width ?? 1)), height = CGFloat(max(1, content.height ?? 1))
@@ -131,8 +131,8 @@ import ClipboardCore
         container.addSubview(button)
     }
 
-    /// A bar with the tabs, and the text below it.
-    private func textArea(_ text: String) -> NSView {
+    /// A bar with the tabs on the left and the MIME type on the right, and the text below it.
+    private func textArea(_ text: String, mime: String) -> NSView {
         let scroll = NSTextView.scrollableTextView()
         scroll.drawsBackground = false
         if let view = scroll.documentView as? NSTextView {
@@ -151,6 +151,13 @@ import ClipboardCore
         }
         tabs.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(tabs)
+        let type = NSTextField(labelWithString: mime)
+        type.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        type.textColor = .secondaryLabelColor
+        type.lineBreakMode = .byTruncatingTail
+        type.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        type.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(type)
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: area.topAnchor),
             bar.leadingAnchor.constraint(equalTo: area.leadingAnchor),
@@ -158,6 +165,10 @@ import ClipboardCore
             bar.heightAnchor.constraint(equalToConstant: 36),
             tabs.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
             tabs.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            // Ends before the close button, which sits in the right corner of the bar.
+            type.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -42),
+            type.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 10),
+            type.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             scroll.topAnchor.constraint(equalTo: bar.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: area.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: area.trailingAnchor),
