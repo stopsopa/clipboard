@@ -24,6 +24,8 @@ public struct ItemSummary: Equatable, Sendable, Identifiable {
     public let height: Int?
     public let sourceApp: String?
     public let transformError: String?
+    /// Together with `id` identifies an item for good: SQLite gives ids of deleted items again.
+    public let createdAt: Int64
 
     public var isImage: Bool { mime.hasPrefix("image/") }
 }
@@ -89,14 +91,16 @@ public final class ItemStore: Sendable {
         let filter = search.isEmpty ? "" : "WHERE text IS NOT NULL AND contains_text(text, ?)"
         return try queue.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT id, mime, substr(text, 1, 4000) AS start, width, height, source_app, transform_error
+                SELECT id, mime, substr(text, 1, 4000) AS start, width, height, source_app, transform_error,
+                       created_at
                 FROM items \(filter) ORDER BY \(order)
                 """, arguments: search.isEmpty ? [] : [search]
             ).map { row in
                 ItemSummary(
                     id: row["id"], mime: row["mime"], textStart: row["start"],
                     width: row["width"], height: row["height"],
-                    sourceApp: row["source_app"], transformError: row["transform_error"])
+                    sourceApp: row["source_app"], transformError: row["transform_error"],
+                    createdAt: row["created_at"])
             }
         }
     }
@@ -120,6 +124,10 @@ public final class ItemStore: Sendable {
                 sql: "UPDATE items SET last_used_at = ?, paste_count = paste_count + 1 WHERE id = ?",
                 arguments: [time, id])
         }
+    }
+
+    public func delete(id: Int64) throws {
+        try queue.write { try $0.execute(sql: "DELETE FROM items WHERE id = ?", arguments: [id]) }
     }
 
     public func count() throws -> Int {

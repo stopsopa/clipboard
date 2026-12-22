@@ -22,8 +22,9 @@ described in [RELEASE.md](RELEASE.md).
 | --- | --- |
 | ⌘` (configurable) | open or close the window |
 | ↑ ↓ | select |
-| ↩ or click | paste |
-| Space | full preview |
+| ↩ or double click | paste |
+| Space or click | full preview on / off |
+| ⌫ or ⌦ | delete the selected item (✕ in the row asks first) |
 | ⌘F (configurable) | search on / off |
 | ⎋ | close |
 

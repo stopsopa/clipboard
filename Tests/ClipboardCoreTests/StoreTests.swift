@@ -32,6 +32,19 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         #expect(try store.list(sort: .newest).map(\.textStart) == ["b", "a"])
     }
 
+    @Test func deletedContentLeavesTheFile() throws {
+        let store = try makeStore()
+        let id = try store.add(.init(text: "very-secret-text"), sourceApp: nil, limit: 0)
+        try store.add(.init(text: "other"), sourceApp: nil, limit: 0)
+        try store.delete(id: id)
+        #expect(try store.list(sort: .newest).map(\.textStart) == ["other"])
+        let file = try Data(contentsOf: URL(fileURLWithPath: store.path))
+        #expect(file.range(of: Data("very-secret-text".utf8)) == nil)
+        // The same content can be copied again.
+        try store.add(.init(text: "very-secret-text"), sourceApp: nil, limit: 0)
+        #expect(try store.count() == 2)
+    }
+
     @Test func limitRemovesLeastRecentlyUsed() throws {
         let store = try makeStore()
         for text in ["a", "b", "a", "c"] { try store.add(.init(text: text), sourceApp: nil, limit: 2) }

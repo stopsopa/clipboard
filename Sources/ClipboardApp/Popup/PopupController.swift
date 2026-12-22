@@ -10,7 +10,7 @@ import SwiftUI
     private let state = PopupState()
     private let openSettings: (SettingsTab) -> Void
 
-    private let table = NSTableView()
+    private let table = HistoryTable()
     private let searchField = NSSearchField()
     private let searchRow = NSView()
     private var banner = NSView()
@@ -22,6 +22,10 @@ import SwiftUI
     private var layout: RowLayout
     private var outsideClicks: Any?
     private var subscription: AnyCancellable?
+    private var pendingPreview: DispatchWorkItem?
+    /// The preview follows the selection already on mouse down, so what it showed before the
+    /// click is noted here to let a second click on the same item close it.
+    private var idShownBeforeClick: Int64?
     /// Changes when the window closes, so a script that finishes later pastes nothing.
     private var session = 0
 
@@ -60,6 +64,7 @@ import SwiftUI
     func close() {
         session += 1
         state.busy = false
+        pendingPreview?.cancel()
         preview.close()
         panel.orderOut(nil)
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
@@ -103,6 +108,11 @@ import SwiftUI
 
     private func reload(selectFirst: Bool) {
         let selected = selectedItem?.id
+        refresh()
+        select(selectFirst ? 0 : items.firstIndex { $0.id == selected } ?? 0)
+    }
+
+    private func refresh() {
         do {
             items = try model.store?.list(
                 sort: model.config.sort, reversed: model.config.sortReversed,
@@ -113,8 +123,6 @@ import SwiftUI
         }
         state.count = items.count
         table.reloadData()
-        let row = selectFirst ? 0 : items.firstIndex { $0.id == selected } ?? 0
-        select(row)
     }
 
     private var selectedItem: ItemSummary? {
@@ -127,13 +135,46 @@ import SwiftUI
             preview.close()
             return
         }
+        // The table reports only a changed row number, not another item in the same row.
+        defer { selectionChanged() }
         let row = min(max(row, 0), items.count - 1)
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
     }
 
+    private func selectionChanged() {
+        state.selectedMime = selectedItem?.mime
+        if preview.isVisible && preview.itemID != selectedItem?.id { showPreview() }
+    }
+
+    /// One click previews, two paste. The short wait keeps the preview from flashing on a
+    /// double click.
     @objc private func clicked() {
+        guard items.indices.contains(table.clickedRow) else { return }
+        let id = items[table.clickedRow].id
+        let wasShown = idShownBeforeClick == id
+        pendingPreview?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, panel.isVisible, selectedItem?.id == id else { return }
+            if wasShown { preview.close() } else { showPreview() }
+        }
+        pendingPreview = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(0.25, NSEvent.doubleClickInterval), execute: work)
+    }
+
+    @objc private func doubleClicked() {
+        pendingPreview?.cancel()
         if items.indices.contains(table.clickedRow) { paste(items[table.clickedRow].id) }
+    }
+
+    private func delete(_ id: Int64) {
+        guard let row = items.firstIndex(where: { $0.id == id }) else { return }
+        pendingPreview?.cancel()
+        do { try model.store?.delete(id: id) } catch { state.notice = error.localizedDescription }
+        if state.failure?.itemID == id { state.failure = nil }
+        refresh()
+        // The next item takes the place of the deleted one, so the list doesn't jump.
+        select(row)
     }
 
     // MARK: Keyboard
@@ -165,6 +206,9 @@ import SwiftUI
             }
         case kVK_Space where !typingInSearch:
             if preview.isVisible { preview.close() } else { showPreview() }
+        case kVK_Delete where !typingInSearch, kVK_ForwardDelete where !typingInSearch:
+            // Holding the key must not wipe the history.
+            if !event.isARepeat, let item = selectedItem { delete(item.id) }
         default:
             return false
         }
@@ -174,7 +218,7 @@ import SwiftUI
     private func showPreview() {
         guard let item = selectedItem, let screen = panel.screen,
               let content = try? model.store?.content(id: item.id) else { return }
-        preview.show(content, on: screen)
+        preview.show(content, id: item.id, beside: panel.frame, on: screen)
     }
 
     private func setSearching(_ on: Bool) {
@@ -259,6 +303,8 @@ import SwiftUI
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
+        table.doubleAction = #selector(doubleClicked)
+        table.onMouseDown = { [weak self] in self?.idShownBeforeClick = self?.preview.itemID }
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -337,13 +383,15 @@ extension PopupController: NSTableViewDataSource, NSTableViewDelegate {
         let identifier = NSUserInterfaceItemIdentifier("cell")
         let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? ItemCell ?? ItemCell()
         cell.identifier = identifier
-        cell.configure(items[row], layout: layout, store: store, loader: thumbnails)
+        let id = items[row].id
+        cell.configure(items[row], layout: layout, store: store, loader: thumbnails) { [weak self] in
+            self?.delete(id)
+        }
         return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        state.selectedMime = selectedItem?.mime
-        if preview.isVisible { showPreview() }
+        selectionChanged()
     }
 }
 
@@ -359,5 +407,15 @@ extension PopupController: NSWindowDelegate {
     private func saveSize() {
         model.config.popupWidth = panel.frame.width
         model.config.popupHeight = panel.frame.height
+    }
+}
+
+private final class HistoryTable: NSTableView {
+    /// Called before a click changes the selection.
+    var onMouseDown: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 1 { onMouseDown?() }
+        super.mouseDown(with: event)
     }
 }

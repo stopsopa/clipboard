@@ -6,6 +6,8 @@ struct RowLayout {
     static let font = NSFont.systemFont(ofSize: 13)
     static let lineHeight: CGFloat = 17
     static let padding: CGFloat = 8
+    /// Space between the window edge and the selection frame, the same on both sides.
+    static let margin: CGFloat = 8
 
     let lines: Int
     let maxThumbnail: CGSize
@@ -51,7 +53,7 @@ struct RowLayout {
     func clear() { cache.removeAllObjects() }
 
     func load(_ item: ItemSummary, size: CGSize, store: ItemStore, done: @escaping (NSImage) -> Void) {
-        let key = "\(item.id)-\(Int(size.width))x\(Int(size.height))"
+        let key = "\(item.id)-\(item.createdAt)-\(Int(size.width))x\(Int(size.height))"
         if let image = cache.object(forKey: key as NSString) { return done(image) }
         let id = item.id
         queue.async {
@@ -80,14 +82,33 @@ struct RowLayout {
 /// Draws one history item. Every line is cut at the edge, so the row height is predictable.
 final class ItemCell: NSView {
     private var item: ItemSummary?
-    private var layout: RowLayout?
+    private var rowLayout: RowLayout?
     private var thumbnail: NSImage?
+    private let deleteButton = DeleteButton()
 
     override var isFlipped: Bool { true }
 
-    func configure(_ item: ItemSummary, layout: RowLayout, store: ItemStore, loader: ThumbnailLoader) {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addSubview(deleteButton)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        deleteButton.place(in: bounds)
+    }
+
+    func configure(
+        _ item: ItemSummary, layout: RowLayout, store: ItemStore, loader: ThumbnailLoader,
+        onDelete: @escaping () -> Void
+    ) {
+        deleteButton.reset()
+        deleteButton.onDelete = onDelete
         self.item = item
-        self.layout = layout
+        rowLayout = layout
         thumbnail = nil
         toolTip = item.transformError.map { "Saved without transformation.\n\($0)" }
         setAccessibilityElement(true)
@@ -104,9 +125,10 @@ final class ItemCell: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let item, let layout else { return }
+        guard let item, let layout = rowLayout else { return }
         let warningWidth: CGFloat = item.transformError == nil ? 0 : 22
-        let area = bounds.insetBy(dx: 12, dy: RowLayout.padding)
+        var area = bounds.insetBy(dx: 12, dy: RowLayout.padding)
+        area.size.width -= DeleteButton.idleWidth + 4
 
         if warningWidth > 0, let icon = NSImage(
             systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Script failed")?

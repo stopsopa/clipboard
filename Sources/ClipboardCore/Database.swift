@@ -32,6 +32,8 @@ enum Database {
         var config = Configuration()
         config.busyMode = .timeout(5)
         config.prepareDatabase { db in
+            // Overwrites deleted items, so that a removed password is really gone from the file.
+            try db.execute(sql: "PRAGMA secure_delete = ON")
             db.add(function: containsText)
         }
         // DatabaseQueue keeps SQLite's rollback journal, so the history is a single file.
