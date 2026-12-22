@@ -23,11 +23,14 @@ concurrency:
 jobs:
   check:
     runs-on: macos-26
+    # the whole job takes about 3 minutes, the default limit is 6 hours
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
+      # with a time limit: says which test hangs instead of running for hours
       - name: tests
-        run: swift test
+        run: /bin/bash scripts/test-ci.sh
 
       - name: build the app
         run: /bin/bash scripts/build-app.sh
