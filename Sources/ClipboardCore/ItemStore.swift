@@ -15,6 +15,19 @@ public enum SortOrder: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Which kinds of items the history shows.
+public enum TypeFilter: String, CaseIterable, Codable, Sendable {
+    case all, textOnly, withoutText
+
+    public var label: String {
+        switch self {
+        case .all: "All Items"
+        case .textOnly: "Text Only"
+        case .withoutText: "Without Text"
+        }
+    }
+}
+
 /// A list row. Holds only the beginning of long texts and never image data.
 public struct ItemSummary: Equatable, Sendable, Identifiable {
     public let id: Int64
@@ -97,7 +110,9 @@ public final class ItemStore: Sendable {
     }
 
     /// The history without versions of images, those come from `versions(of:)`.
-    public func list(sort: SortOrder, reversed: Bool = false, search: String = "") throws -> [ItemSummary] {
+    public func list(
+        sort: SortOrder, reversed: Bool = false, search: String = "", type: TypeFilter = .all
+    ) throws -> [ItemSummary] {
         let down = reversed ? "ASC" : "DESC"
         let up = reversed ? "DESC" : "ASC"
         let order = switch sort {
@@ -109,7 +124,12 @@ public final class ItemStore: Sendable {
             "text IS NULL, substr(text, 1, 200) COLLATE "
                 + DatabaseCollation.localizedCaseInsensitiveCompare.name + " \(up), id \(up)"
         }
-        let filter = search.isEmpty ? "" : "AND text IS NOT NULL AND contains_text(text, ?)"
+        var filter = search.isEmpty ? "" : "AND text IS NOT NULL AND contains_text(text, ?)"
+        switch type {
+        case .all: break
+        case .textOnly: filter += " AND text IS NOT NULL"
+        case .withoutText: filter += " AND text IS NULL"
+        }
         return try queue.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT \(Self.summaryColumns) FROM items WHERE parent_id IS NULL \(filter) ORDER BY \(order)

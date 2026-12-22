@@ -294,6 +294,7 @@ Settings (Quit is in its General tab); the version label is next to it.
 | --- | --- |
 | new setting | field with default in `Config` (`AppModel.swift`), key with comment in `SettingsFile` (render, parse, `Config.settingsFile`, `Config.apply`), control in a tab of `Settings/BasicTabs.swift`, react in `AppDelegate.configChanged` or `PopupController.configChanged` if needed |
 | new column or table | new migration in `Database.swift`, queries in `ItemStore.swift`, test in `StoreTests.swift` |
+| new kind of type filter | case in `TypeFilter` + `WHERE` in `ItemStore.list`; the menu in `TopBar` lists all cases |
 | new sort order | case in `SortOrder` + `ORDER BY` in `ItemStore.list`; the menu in `TopBar` lists all cases |
 | new clipboard type | `TypeDetector` (`imageTypes`, `read`, `resolve`), `Paster.representations` for writing it back, drawing in `ItemCell` and `PreviewPanel` |
 | new key in the popup | `PopupController.handleKey`, the table in `ShortcutsTab` and in `README.md` |

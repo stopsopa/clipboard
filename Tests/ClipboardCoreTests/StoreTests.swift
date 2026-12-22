@@ -72,6 +72,9 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         try store.add(.init(text: "100%_x"), sourceApp: nil, limit: 0)
         #expect(try store.list(sort: .newest, search: "ŻÓŁĆ gęś").count == 1)
         #expect(try store.list(sort: .newest, search: "%").count == 1)
+        #expect(try store.list(sort: .newest, type: .textOnly).map(\.mime) == ["text/plain", "text/plain"])
+        #expect(try store.list(sort: .newest, type: .withoutText).map(\.mime) == ["image/png"])
+        #expect(try store.list(sort: .newest, search: "%", type: .withoutText).isEmpty)
     }
 
     @Test func fileHandling() throws {

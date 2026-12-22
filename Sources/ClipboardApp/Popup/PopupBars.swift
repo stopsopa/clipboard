@@ -70,6 +70,20 @@ struct TopBar: View {
             if state.busy { ProgressView().controlSize(.small) }
 
             Menu {
+                Picker("Shown Items", selection: $model.config.typeFilter) {
+                    ForEach(TypeFilter.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .foregroundStyle(filtering ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Show: \(model.config.typeFilter.label)")
+            .accessibilityLabel("Shown items")
+
+            Menu {
                 Picker("Sort Order", selection: $model.config.sort) {
                     ForEach(SortOrder.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
@@ -98,6 +112,9 @@ struct TopBar: View {
         // Behind the buttons: on top of them it would turn a slightly moved click into a drag.
         .background(Color(nsColor: Palette.header).contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
+
+    /// Some kinds of items are hidden, the icon of the menu shows it.
+    private var filtering: Bool { model.config.typeFilter != .all }
 
     private var switches: some View {
         HStack(spacing: 14) {

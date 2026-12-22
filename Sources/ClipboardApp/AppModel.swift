@@ -29,6 +29,8 @@ struct Config: Codable, Equatable {
     var thumbnailHeight = 120
     var sort = SortOrder.recentlyUsed
     var sortReversed = false
+    /// Kinds of items the history shows (the menu next to the sort order).
+    var typeFilter = TypeFilter.all
     var popupWidth = 760.0
     var popupHeight = 620.0
     var transformers: [Transformer] = []

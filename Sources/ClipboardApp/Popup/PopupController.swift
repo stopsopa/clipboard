@@ -118,6 +118,7 @@ import SwiftUI
             thumbnails.clear()
         }
         let affectsList = old.sort != new.sort || old.sortReversed != new.sortReversed
+            || old.typeFilter != new.typeFilter
             || old.previewLines != new.previewLines || old.thumbnailWidth != new.thumbnailWidth
             || old.thumbnailHeight != new.thumbnailHeight
         if affectsList && panel.isVisible { reload(selectFirst: true) }
@@ -135,7 +136,8 @@ import SwiftUI
         do {
             let top = try model.store?.list(
                 sort: model.config.sort, reversed: model.config.sortReversed,
-                search: state.searching ? searchField.stringValue : "") ?? []
+                search: state.searching ? searchField.stringValue : "",
+                type: model.config.typeFilter) ?? []
             count = top.count
             for item in top {
                 rows.append(item)
