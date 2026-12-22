@@ -3,29 +3,66 @@ import ClipboardCore
 
 /// Puts content on the clipboard and presses ⌘V in the frontmost app.
 enum Paster {
-    /// Builds the clipboard entry. Converts images, so call it off the main thread.
-    /// `tokenQuality` (0 to 1) adds the "cpavif_..." text to an image.
+    enum PasteError: LocalizedError {
+        case notConvertible
+
+        var errorDescription: String? { "The image could not be converted to cpavif_ text." }
+    }
+
+    /// Builds the clipboard entry. Converts images and writes files, so call it off the main
+    /// thread. `mode` matters only for an image; `tokenQuality` (0 to 1) and `itemID` are
+    /// used by the text and the file mode.
     static func representations(
-        of content: ClipContent, tokenQuality: Double? = nil
-    ) -> [(NSPasteboard.PasteboardType, Data)] {
+        of content: ClipContent, mode: ImagePasteMode = .image, tokenQuality: Double = 0.6, itemID: Int64 = 0
+    ) throws -> [(NSPasteboard.PasteboardType, Data)] {
         var result: [(NSPasteboard.PasteboardType, Data)] = [(PasteboardMonitor.ownContent, Data())]
         if content.isText {
             result.append((.string, content.data))
             return result
         }
-        if let type = TypeDetector.imageTypes.first(where: { $0.value == content.mime })?.key {
-            result.append((.init(type), content.data))
-        }
-        // Many apps accept only PNG, so other formats get a PNG copy next to the original.
-        if content.mime != "image/png", let png = TypeDetector.pngData(from: content.data) {
-            result.append((.png, png))
-        }
-        // The same image as text, for targets which take only text. The target app picks
-        // which representation it uses.
-        if let tokenQuality, let token = CpavifToken.string(for: content, quality: tokenQuality) {
+        switch mode {
+        case .image:
+            if let type = TypeDetector.imageTypes.first(where: { $0.value == content.mime })?.key {
+                result.append((.init(type), content.data))
+            }
+            // Many apps accept only PNG, so other formats get a PNG copy next to the original.
+            if content.mime != "image/png", let png = TypeDetector.pngData(from: content.data) {
+                result.append((.png, png))
+            }
+        case .file:
+            result.append((.string, Data(try temporaryFile(for: content, itemID: itemID).utf8)))
+        case .text:
+            guard let token = CpavifToken.string(for: content, quality: tokenQuality) else {
+                throw PasteError.notConvertible
+            }
             result.append((.string, Data(token.utf8)))
         }
         return result
+    }
+
+    /// Where images pasted "as a path" are written. Inside the private temporary folder of
+    /// the user, which macOS cleans on its own; files older than a week are removed here too.
+    static let temporaryFolder = FileManager.default.temporaryDirectory
+        .appending(path: "Clipboard", directoryHint: .isDirectory)
+
+    /// Writes the image to a file and returns its path. The same item gets the same file.
+    static func temporaryFile(for content: ClipContent, itemID: Int64) throws -> String {
+        let files = FileManager.default
+        try files.createDirectory(
+            at: temporaryFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let weekAgo = Date().addingTimeInterval(-7 * 24 * 3600)
+        for old in (try? files.contentsOfDirectory(
+            at: temporaryFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            if let changed = try? old.resourceValues(forKeys: [.contentModificationDateKey])
+                .contentModificationDate, changed < weekAgo {
+                try? files.removeItem(at: old)
+            }
+        }
+        let subtype = content.mime.split(separator: "/").last.map(String.init) ?? "bin"
+        let file = temporaryFolder.appending(path: "image-\(itemID).\(subtype == "jpeg" ? "jpg" : subtype)")
+        try content.data.write(to: file, options: .atomic)
+        try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return file.path
     }
 
     @MainActor static func write(_ representations: [(NSPasteboard.PasteboardType, Data)]) {

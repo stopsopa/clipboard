@@ -24,6 +24,10 @@ import SwiftUI
     private var expanded: Set<Int64> = []
     /// An image with versions is deleted by the keyboard only after a second press.
     private var confirmDeleteID: Int64?
+    private let pasteMenu = PasteMenu()
+    /// The image the paste menu is open for.
+    private var pasteMenuItem: Int64?
+    private var lastPasteMode = ImagePasteMode.image
     private var layout: RowLayout
     private var outsideClicks: Any?
     private var subscription: AnyCancellable?
@@ -44,6 +48,7 @@ import SwiftUI
         layout = RowLayout(config: model.config)
         super.init()
         subscription = state.$failure.sink { [weak self] in self?.banner.isHidden = $0 == nil }
+        pasteMenu.onChoose = { [weak self] in self?.choosePasteMode($0) }
     }
 
     // MARK: Showing and closing
@@ -74,6 +79,7 @@ import SwiftUI
         session += 1
         state.busy = false
         pendingPreview?.cancel()
+        hidePasteMenu()
         preview.close()
         panel.orderOut(nil)
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
@@ -122,6 +128,7 @@ import SwiftUI
     }
 
     private func refresh() {
+        hidePasteMenu()
         var rows: [ItemSummary] = [], count = 0
         do {
             let top = try model.store?.list(
@@ -180,6 +187,7 @@ import SwiftUI
 
     private func selectionChanged() {
         state.selectedMime = selectedItem?.mime
+        if pasteMenuItem != selectedItem?.id { hidePasteMenu() }
         if confirmDeleteID != nil && confirmDeleteID != selectedItem?.id {
             confirmDeleteID = nil
             state.notice = nil
@@ -212,7 +220,7 @@ import SwiftUI
 
     @objc private func doubleClicked() {
         pendingPreview?.cancel()
-        if items.indices.contains(table.clickedRow) { paste(items[table.clickedRow].id) }
+        if items.indices.contains(table.clickedRow) { requestPaste(items[table.clickedRow]) }
     }
 
     private func delete(_ id: Int64) {
@@ -247,13 +255,14 @@ import SwiftUI
             setSearching(!state.searching)
             return true
         }
+        if pasteMenuItem != nil { return handlePasteMenuKey(event) }
         guard event.modifierFlags.intersection(Shortcut.relevant).isEmpty else { return false }
 
         switch Int(event.keyCode) {
         case kVK_Escape:
             if preview.isVisible { preview.close() } else { close() }
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            if !event.isARepeat, let item = selectedItem { paste(item.id) }
+            if !event.isARepeat, let item = selectedItem { requestPaste(item) }
         case kVK_DownArrow:
             if typingInSearch { panel.makeFirstResponder(table) }
             select(table.selectedRow + 1)
@@ -296,7 +305,53 @@ import SwiftUI
 
     // MARK: Pasting
 
-    private func paste(_ id: Int64, transform: Bool = true) {
+    /// A text is pasted at once. An image first asks how: as an image, a file or text.
+    private func requestPaste(_ item: ItemSummary) {
+        guard item.isImage else { return paste(item.id) }
+        guard let row = items.firstIndex(where: { $0.id == item.id }), let content = panel.contentView
+        else { return }
+        pendingPreview?.cancel()
+        pasteMenu.reset()
+        // Over the right part of the row, inside the window.
+        let rowFrame = table.convert(table.rect(ofRow: row), to: content), size = PasteMenu.size
+        pasteMenu.frame = NSRect(
+            x: min(max(rowFrame.maxX - size.width - 80, 8), content.bounds.maxX - size.width - 8),
+            y: min(max(rowFrame.midY - size.height / 2, 44), content.bounds.maxY - size.height - 44),
+            width: size.width, height: size.height)
+        if pasteMenu.superview == nil { content.addSubview(pasteMenu) }
+        pasteMenu.isHidden = false
+        pasteMenuItem = item.id
+    }
+
+    private func hidePasteMenu() {
+        pasteMenu.isHidden = true
+        pasteMenuItem = nil
+    }
+
+    private func choosePasteMode(_ mode: ImagePasteMode) {
+        guard let id = pasteMenuItem else { return }
+        hidePasteMenu()
+        paste(id, mode: mode)
+    }
+
+    /// While the menu is open every key belongs to it. A key it doesn't know closes it.
+    private func handlePasteMenuKey(_ event: NSEvent) -> Bool {
+        switch Int(event.keyCode) {
+        case kVK_UpArrow: pasteMenu.move(by: -1)
+        case kVK_DownArrow: pasteMenu.move(by: 1)
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            // The ↩ which opened the menu may still be held down.
+            if !event.isARepeat { choosePasteMode(pasteMenu.selected) }
+        case kVK_ANSI_1: choosePasteMode(.image)
+        case kVK_ANSI_2: choosePasteMode(.file)
+        case kVK_ANSI_3: choosePasteMode(.text)
+        default: hidePasteMenu()
+        }
+        return true
+    }
+
+    private func paste(_ id: Int64, transform: Bool = true, mode: ImagePasteMode = .image) {
+        lastPasteMode = mode
         guard !state.busy, let store = model.store else { return }
         state.failure = nil
         state.notice = nil
@@ -304,13 +359,13 @@ import SwiftUI
         let pipeline = transform ? model.pipeline : TransformPipeline(transformers: [])
         let source = items.first { $0.id == id }?.sourceApp
         let session = session
-        let tokenQuality = model.config.pasteImageAsText ? Double(model.config.tokenQuality) / 100 : nil
+        let tokenQuality = Double(model.config.tokenQuality) / 100
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
                 guard let content = try store.content(id: id) else { throw CocoaError(.fileNoSuchFile) }
-                return Paster.representations(
+                return try Paster.representations(
                     of: try pipeline.run(content, phase: .paste, sourceApp: source),
-                    tokenQuality: tokenQuality)
+                    mode: mode, tokenQuality: tokenQuality, itemID: id)
             }
             DispatchQueue.main.async {
                 guard session == self.session else { return }
@@ -369,7 +424,10 @@ import SwiftUI
         table.target = self
         table.action = #selector(clicked)
         table.doubleAction = #selector(doubleClicked)
-        table.onMouseDown = { [weak self] in self?.idShownBeforeClick = self?.preview.itemID }
+        table.onMouseDown = { [weak self] in
+            self?.hidePasteMenu()
+            self?.idShownBeforeClick = self?.preview.itemID
+        }
 
         let scroll = OverlayScrollView()
         scroll.documentView = table
@@ -394,7 +452,10 @@ import SwiftUI
                 setSearching(!state.searching)
             }))
         banner = host(FailureBanner(
-            state: state, pasteOriginal: { [weak self] in self?.paste($0, transform: false) },
+            state: state, pasteOriginal: { [weak self] in
+                guard let self else { return }
+                paste($0, transform: false, mode: lastPasteMode)
+            },
             details: { [weak self] in self?.openSettings(.transformers) }))
         banner.isHidden = true
         let bottom = host(BottomBar(

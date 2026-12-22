@@ -38,7 +38,7 @@ No `xattr` needed for an own build. With [xx](https://github.com/stopsopa/xx): `
 | --- | --- |
 | ⌘` (configurable) | open or close the window |
 | ↑ ↓ | select |
-| ↩ or double click | paste |
+| ↩ or double click | paste; for an image a small menu asks how (↑ ↓ ↩, or 1 2 3, ⎋ cancels) |
 | Space, or click on a text | full preview on / off |
 | click on an image | open the image editor |
 | → ← | show / hide the versions of an image |
@@ -59,10 +59,15 @@ while you drag. A vertical bar over the image compares both: left of it the imag
 encoded result; drag it, its place is remembered for the next image, like the size and place of the editor window. Nothing is stored until **Save as Version** (⌘S): the result is added under the original as a
 version, the original stays untouched. Versions are listed with → and hidden with ←.
 
-**Images as text.** Pasting an image also offers it as the text `cpavif_` followed by an AVIF file written with digits and letters only (base62), so a double click
-selects all of it; the app you
-paste into decides whether it takes the image or the text. Switch it off with "cpavif" in the top bar of the
-window. Copying such a text anywhere saves it to the history as an image again, also when it was wrapped into several
+**Pasting an image.** ↩ or a double click on an image shows a small menu, ↩ again takes the first choice:
+
+1. **Image**: the picture itself.
+2. **Path to a temporary file**: the image is written to a file in the private temporary folder of your user
+   and its path is pasted, e.g. for a terminal. Files older than a week are removed.
+3. **Text (cpavif_…)**: see below.
+
+**Images as text.** An image can be pasted as the text `cpavif_` followed by an AVIF file written with digits and letters only (base62), so a double click
+selects all of it; Copying such a text anywhere saves it to the history as an image again, also when it was wrapped into several
 lines. A small window shows the image at the mouse: resize it to see details, close it with its x or Esc.
 
 ## Transformer scripts

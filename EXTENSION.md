@@ -13,7 +13,7 @@ is organised is described in `CONTEXT.md`.
 | editor: line, arrow, rectangle, oval, text, crop, colour, thickness, undo | done; the button is called "Save as Version" |
 | export: quality, size, format, live result | done for AVIF, JPEG, PNG. **WebP is left out** (question 1) |
 | comparison bar over the image: edited left, encoded result right | done, added after the plan; starts 10 % from the right, its place is remembered |
-| `cpavif_` text on paste, image from a copied text | done; switch "cpavif" in the top bar, quality in Settings. **Base62 instead of base64** (section 4 below is outdated in this): digits and letters only, so a double click selects the whole text; spaces and line breaks inside are ignored |
+| `cpavif_` text on paste, image from a copied text | done; quality in Settings. **Changed after the plan:** no switch and no image + text in one paste. Pasting an image shows a menu: image (default), path to a temporary file, or the text. **Base62 instead of base64** (section 4 below is outdated in this): digits and letters only, so a double click selects the whole text; spaces and line breaks inside are ignored |
 | preview at the mouse when a token was copied (A) | done |
 | preview of a selected token through Accessibility (C) | done as an experiment, off by default (Settings > General). Not yet tried in real apps |
 | macOS Service (B) | not done |

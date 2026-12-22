@@ -85,6 +85,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `Popup/DeleteButton.swift` | the "x" of a row with the "Delete?" confirmation |
 | `Popup/PreviewPanel.swift` | full text or large image, beside the popup |
 | `Popup/ResizeGrip.swift` | the handle in the bottom right corner |
+| `Popup/PasteMenu.swift` | `ImagePasteMode` and the menu asking how to paste an image |
 | `Popup/VersionsButton.swift` | the "▸ 3" button of an image with versions |
 | `Editor/EditorModel.swift` | state of the editor: shapes, crop, undo, export settings, background encoding |
 | `Editor/CanvasView.swift` | the drawing area: mouse → shapes, moves, crop frame, text field |
@@ -166,9 +167,16 @@ the clipboard with the marker type, `markPasted`, hide the panel (or hand the ke
 after 80 ms post ⌘V with `CGEvent`. Without the Accessibility permission the item is only copied and the window
 says so.
 
-For an image, `Paster.representations` adds the plain text `cpavif_...` next to the image types when
-`Config.pasteImageAsText` is on (the "cpavif" switch in the top bar). The target app picks what it takes. The
-text is always AVIF: other formats are converted at `Config.tokenQuality`.
+An image is not pasted at once: `PopupController.requestPaste` shows `PasteMenu` (↑ ↓ ↩, 1 2 3, ⎋), which
+always starts at the first of `ImagePasteMode`:
+
+| mode | what `Paster.representations` puts on the clipboard |
+| --- | --- |
+| `image` | the image in its format + PNG |
+| `file` | text: the path of `<temporary folder>/Clipboard/image-<id>.<ext>`, written just before (files older than a week are removed) |
+| `text` | text: `cpavif_...`, always AVIF, other formats are converted at `Config.tokenQuality` |
+
+While the menu is open, `handleKey` gives every key to `handlePasteMenuKey`.
 
 ### Image editor
 
@@ -210,7 +218,7 @@ patterns (exclude wins, empty include = all), timeout (5 s), enabled (the switch
 | --- | --- |
 | global shortcut | open / close |
 | ↑ ↓ | select |
-| ↩ or double click | paste |
+| ↩ or double click | paste; an image first shows the paste menu |
 | Space, or one click on a text | preview on / off |
 | one click on an image | open the editor |
 | → ← | show / hide the versions of the selected image |

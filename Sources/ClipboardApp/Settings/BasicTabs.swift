@@ -45,13 +45,13 @@ struct GeneralTab: View {
                 }
             }
             Section("Images as text") {
-                Toggle("Add the cpavif_ text when pasting an image", isOn: $model.config.pasteImageAsText)
-                Stepper("Quality of images converted for the text: \(model.config.tokenQuality)",
+                Stepper("Quality of images pasted as cpavif_ text: \(model.config.tokenQuality)",
                         value: $model.config.tokenQuality, in: 5...95, step: 5)
                 Toggle("Show the image when a cpavif_ text is selected in another app (experimental)",
                        isOn: $model.config.previewSelectedTokens)
                 Text("""
-                    Copying a cpavif_ text always saves it as an image. The preview of a selection \
+                    Pasting an image asks how: as an image, as the path to a temporary file, or as \
+                    cpavif_ text. Copying a cpavif_ text always saves it as an image. The preview of a selection \
                     reads the selected text through the Accessibility permission and works only in apps \
                     which expose it, for example iTerm2.
                     """)
@@ -157,7 +157,7 @@ struct ShortcutsTab: View {
                 }
             }
             Section("In the clipboard window") {
-                LabeledContent("Paste", value: "↩ or double click")
+                LabeledContent("Paste", value: "↩ or double click; for an image then ↑ ↓ ↩ to choose how")
                 LabeledContent("Preview", value: "Space, or click on a text")
                 LabeledContent("Edit an image", value: "click")
                 LabeledContent("Versions of an image", value: "→ show, ← hide")
