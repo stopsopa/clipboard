@@ -3,6 +3,39 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// A path shown with "~" for the home folder, and two small buttons which copy it: in that
+/// short form (for a shell or a settings file) and as the full absolute path.
+private struct PathText: View {
+    let path: String
+    /// Which button was pressed last, to show a check mark for a moment.
+    @State private var copied: String?
+
+    private var short: String { SettingsFile.abbreviate(path, home: NSHomeDirectory()) }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(short).textSelection(.enabled).multilineTextAlignment(.trailing)
+            button("house", copies: short, help: "Copy the path with ~ for the home folder:\n\(short)")
+            button("doc.on.doc", copies: path, help: "Copy the full path:\n\(path)")
+        }
+    }
+
+    private func button(_ symbol: String, copies text: String, help: String) -> some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = symbol
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if copied == symbol { copied = nil } }
+        } label: {
+            Image(systemName: copied == symbol ? "checkmark" : symbol).frame(width: 14, height: 14)
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
 struct GeneralTab: View {
     @ObservedObject var model: AppModel
     @State private var error: String?
@@ -15,9 +48,7 @@ struct GeneralTab: View {
     var body: some View {
         Form {
             Section("Database") {
-                LabeledContent("File") {
-                    Text(model.config.databasePath).textSelection(.enabled).multilineTextAlignment(.trailing)
-                }
+                LabeledContent("File") { PathText(path: model.config.databasePath) }
                 LabeledContent("Size", value: size)
                 HStack {
                     Button("New File…", action: chooseNew)
@@ -54,9 +85,7 @@ struct GeneralTab: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Settings file") {
-                LabeledContent("File") {
-                    Text(AppModel.settingsPath).textSelection(.enabled).multilineTextAlignment(.trailing)
-                }
+                LabeledContent("File") { PathText(path: AppModel.settingsPath) }
                 HStack {
                     Text("Holds everything set in this window. It can be edited by hand, changes are taken over in a moment.")
                         .foregroundStyle(.secondary)
