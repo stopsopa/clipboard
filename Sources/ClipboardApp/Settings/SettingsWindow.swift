@@ -24,8 +24,11 @@ enum SettingsTab: Hashable { case general, shortcuts, appearance, transformers, 
             window.title = "Clipboard Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 760, height: 560))
+            // Large enough to show the whole Transformers tab without scrolling.
+            window.setContentSize(NSSize(width: 1056, height: 785))
             window.center()
+            // A size or position chosen by the user wins over the default from the next opening on.
+            window.setFrameAutosaveName("Settings")
             self.window = window
         }
         NSApp.activate()
