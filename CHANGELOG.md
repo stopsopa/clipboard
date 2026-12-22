@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0](https://github.com/stopsopa/clipboard/compare/v0.3.0...v0.4.0) (2026-12-22)
+
+
+### Features
+
+* **cpavif:** make the preview of a copied image twice as large and remember its size ([2df5cc4](https://github.com/stopsopa/clipboard/commit/2df5cc4b4312779856e051299deaff501f23c173))
+* **popup:** show a text rendered as markdown in a second tab of the preview ([cb3b9e9](https://github.com/stopsopa/clipboard/commit/cb3b9e9b671bba0673e6cf046f47474361fa01bf))
+* **popup:** split each row into paste, preview and edit sections ([27e8c2d](https://github.com/stopsopa/clipboard/commit/27e8c2da55bf447ceaf1a5f4ebfaf5e3769e9428))
+
 ## [0.3.0](https://github.com/stopsopa/clipboard/compare/v0.2.0...v0.3.0) (2026-12-22)
 
 
