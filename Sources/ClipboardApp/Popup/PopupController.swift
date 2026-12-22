@@ -195,19 +195,25 @@ import SwiftUI
         if preview.isVisible && preview.itemID != selectedItem?.id { showPreview() }
     }
 
-    /// One click previews a text or opens the editor for an image, two paste. The short
-    /// wait keeps a double click from doing the first as well.
+    /// Where in its row the item was clicked, see `RowSection`.
+    private func clickedSection(_ item: ItemSummary) -> RowSection {
+        .at(x: table.clickPoint.x, width: table.bounds.width, isImage: item.isImage)
+    }
+
+    /// A click answers by the section of the row it hit: paste at once, preview, or the editor.
+    /// Outside the paste section a double click pastes too, so those two wait a moment to
+    /// see whether a second click follows.
     @objc private func clicked() {
         guard items.indices.contains(table.clickedRow) else { return }
         let item = items[table.clickedRow], id = item.id
-        let wasShown = idShownBeforeClick == id
+        let section = clickedSection(item)
         pendingPreview?.cancel()
+        if section == .paste { return requestPaste(item) }
+        let wasShown = idShownBeforeClick == id
         let work = DispatchWorkItem { [weak self] in
             guard let self, panel.isVisible, selectedItem?.id == id else { return }
-            if item.isImage {
-                preview.close()
-                if !state.pinned { close() }
-                openEditor(item)
+            if section == .edit {
+                edit(item)
             } else if wasShown {
                 preview.close()
             } else {
@@ -220,7 +226,20 @@ import SwiftUI
 
     @objc private func doubleClicked() {
         pendingPreview?.cancel()
-        if items.indices.contains(table.clickedRow) { requestPaste(items[table.clickedRow]) }
+        guard items.indices.contains(table.clickedRow) else { return }
+        let item = items[table.clickedRow]
+        // In the paste section the first click has pasted a text already. The menu of an
+        // image was closed by the second click, so it is opened again.
+        if clickedSection(item) == .paste && !item.isImage { return }
+        requestPaste(item)
+    }
+
+    private func edit(_ item: ItemSummary) {
+        guard item.isImage else { return }
+        pendingPreview?.cancel()
+        preview.close()
+        if !state.pinned { close() }
+        openEditor(item)
     }
 
     private func delete(_ id: Int64) {
@@ -281,6 +300,8 @@ import SwiftUI
             if let item = selectedItem, item.versionCount > 0 { setVersionsShown(true, of: item.id) }
         case kVK_LeftArrow where !typingInSearch:
             if let item = selectedItem { setVersionsShown(false, of: item.parentID ?? item.id) }
+        case kVK_ANSI_E where !typingInSearch:
+            if let item = selectedItem { edit(item) }
         default:
             return false
         }
@@ -556,8 +577,11 @@ private final class OverlayScrollView: NSScrollView {
 private final class HistoryTable: NSTableView {
     /// Called before a click changes the selection.
     var onMouseDown: (() -> Void)?
+    /// Where the last click hit the table, to know the section of the row.
+    private(set) var clickPoint = NSPoint.zero
 
     override func mouseDown(with event: NSEvent) {
+        clickPoint = convert(event.locationInWindow, from: nil)
         if event.clickCount == 1 { onMouseDown?() }
         super.mouseDown(with: event)
     }

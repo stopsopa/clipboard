@@ -157,9 +157,9 @@ struct ShortcutsTab: View {
                 }
             }
             Section("In the clipboard window") {
-                LabeledContent("Paste", value: "↩ or double click; for an image then ↑ ↓ ↩ to choose how")
-                LabeledContent("Preview", value: "Space, or click on a text")
-                LabeledContent("Edit an image", value: "click")
+                LabeledContent("Paste", value: "↩, or click the left third; an image then asks how (↑ ↓ ↩)")
+                LabeledContent("Preview", value: "Space, or click the middle")
+                LabeledContent("Edit an image", value: "E, or click the right third")
                 LabeledContent("Versions of an image", value: "→ show, ← hide")
                 LabeledContent("Delete", value: "⌫ or ✕ in the row")
                 LabeledContent("Close", value: "⎋")

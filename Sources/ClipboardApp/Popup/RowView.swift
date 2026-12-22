@@ -43,6 +43,35 @@ struct RowLayout {
     }
 }
 
+/// A row answers a click by where it was hit: the left third pastes, the middle shows the
+/// preview, the right third opens the editor. A text has nothing to edit, so its preview
+/// section reaches to the right edge. The sections are invisible until the mouse is over the row.
+enum RowSection {
+    case paste, preview, edit
+
+    var label: String {
+        switch self {
+        case .paste: "Paste"
+        case .preview: "Preview"
+        case .edit: "Edit"
+        }
+    }
+
+    static func at(x: CGFloat, width: CGFloat, isImage: Bool) -> RowSection {
+        if x < width / 3 { return .paste }
+        return isImage && x >= width * 2 / 3 ? .edit : .preview
+    }
+
+    /// Left and right edge of the section in a row of `width`, nil when the row doesn't have it.
+    func span(width: CGFloat, isImage: Bool) -> (min: CGFloat, max: CGFloat)? {
+        switch self {
+        case .paste: (0, width / 3)
+        case .preview: (width / 3, isImage ? width * 2 / 3 : width)
+        case .edit: isImage ? (width * 2 / 3, width) : nil
+        }
+    }
+}
+
 /// Loads thumbnails in the background and keeps recent ones in memory.
 @MainActor final class ThumbnailLoader {
     private let cache = NSCache<NSString, NSImage>()
@@ -89,8 +118,32 @@ final class ItemCell: NSView {
     private var thumbnail: NSImage?
     private let versionsButton = VersionsButton()
     private let deleteButton = DeleteButton()
+    /// The section under the mouse.
+    private var hovered: RowSection? { didSet { if hovered != oldValue { needsDisplay = true } } }
 
     override var isFlipped: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateHover(event) }
+    override func mouseMoved(with event: NSEvent) { updateHover(event) }
+    override func mouseExited(with event: NSEvent) { hovered = nil }
+
+    private func updateHover(_ event: NSEvent) {
+        guard let item else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        // The buttons of the row do their own thing, not what the section under them does.
+        let onButton = deleteButton.frame.contains(point)
+            || (!versionsButton.isHidden && versionsButton.frame.contains(point))
+        hovered = onButton || !bounds.contains(point)
+            ? nil : RowSection.at(x: point.x, width: bounds.width, isImage: item.isImage)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -116,6 +169,7 @@ final class ItemCell: NSView {
         deleteButton.reset()
         deleteButton.question = item.versionCount == 0 ? "Delete?" : "Delete with \(item.versionCount) versions?"
         deleteButton.onDelete = onDelete
+        hovered = nil
         self.item = item
         rowLayout = layout
         thumbnail = nil
@@ -143,6 +197,40 @@ final class ItemCell: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let item, let layout = rowLayout else { return }
+        drawContent(item, layout)
+        drawSections(item)
+    }
+
+    /// Only while the mouse is over the row: lines where the sections meet, a tint on the
+    /// one under the mouse and what a click there does.
+    private func drawSections(_ item: ItemSummary) {
+        guard let hovered, let span = hovered.span(width: bounds.width, isImage: item.isImage) else { return }
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        NSRect(x: span.min, y: 0, width: span.max - span.min, height: bounds.height - 1).fill(using: .sourceOver)
+
+        NSColor.labelColor.withAlphaComponent(0.28).setFill()
+        for section in [RowSection.preview, .edit] {
+            if let start = section.span(width: bounds.width, isImage: item.isImage)?.min {
+                NSRect(x: start - 0.5, y: 5, width: 1, height: bounds.height - 11).fill(using: .sourceOver)
+            }
+        }
+
+        let label = NSAttributedString(string: hovered.label, attributes: [
+            .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.white,
+        ])
+        let size = label.size()
+        // Placed where a row is usually empty: a text starts at the left, and the format and
+        // size of an image stand in the middle of the height at the right.
+        let width = size.width + 12
+        let x = hovered == .paste ? span.max - width - 8 : (span.min + span.max) / 2 - width / 2
+        let y = hovered == .edit && bounds.height >= 44 ? 6 : bounds.midY - 8
+        let pill = NSRect(x: x, y: y, width: width, height: 16)
+        NSColor.black.withAlphaComponent(0.6).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8).fill()
+        label.draw(at: NSPoint(x: pill.minX + 6, y: pill.minY + 1.5))
+    }
+
+    private func drawContent(_ item: ItemSummary, _ layout: RowLayout) {
         let warningWidth: CGFloat = item.transformError == nil ? 0 : 22
         let indent = item.parentID == nil ? 0 : Self.versionIndent
         var area = bounds.insetBy(dx: RowLayout.margin + 8, dy: RowLayout.padding)

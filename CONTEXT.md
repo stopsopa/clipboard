@@ -180,7 +180,7 @@ While the menu is open, `handleKey` gives every key to `handlePasteMenuKey`.
 
 ### Image editor
 
-A click on an image row calls `AppDelegate.openEditor` → `EditorWindowController`. All state is in `EditorModel`:
+A click on the right third of an image row, or E, calls `AppDelegate.openEditor` → `EditorWindowController`. All state is in `EditorModel`:
 
 - `shapes` (`[Annotation]`) and `crop` are in pixels of the **original** image with the origin top left, so a
   crop never moves a shape and undo is a plain snapshot of both.
@@ -218,9 +218,10 @@ patterns (exclude wins, empty include = all), timeout (5 s), enabled (the switch
 | --- | --- |
 | global shortcut | open / close |
 | ↑ ↓ | select |
-| ↩ or double click | paste; an image first shows the paste menu |
-| Space, or one click on a text | preview on / off |
-| one click on an image | open the editor |
+| ↩, or a click on the left third of a row | paste; an image first shows the paste menu |
+| Space, or a click on the middle of a row | preview on / off |
+| E, or a click on the right third of an image | open the editor |
+| double click outside the left third | paste |
 | → ← | show / hide the versions of the selected image |
 | ⌫ ⌦ | delete the selected item at once (key repeat ignored); an image with versions needs a second press |
 | "x" in a row | first click asks "Delete?", second deletes |
@@ -252,8 +253,11 @@ Settings and Quit; the version label is next to it.
   reuses ids of deleted rows.
 - **Scroll bar.** `OverlayScrollView` forces the overlay style, otherwise the right margin of rows grows by the
   width of the scroll bar.
-- **Click vs double click.** One click waits up to 0.25 s before showing the preview, so a double click doesn't
-  flash it. `HistoryTable.onMouseDown` notes what the preview showed before the click.
+- **Sections of a row.** `RowSection` decides by the x of the click (`HistoryTable.clickPoint`): paste, preview
+  or edit. `ItemCell` draws the sections only under the mouse. The buttons of a row (x, versions) are subviews
+  and take their clicks before the table.
+- **Click vs double click.** Outside the paste section one click waits up to 0.25 s before it acts, so a double
+  click (which pastes) doesn't flash the preview or open the editor. `HistoryTable.onMouseDown` notes what the preview showed before the click.
 - **Blocking code off the main thread.** `ScriptRunner.run`, `TypeDetector.resolve` and `Paster.representations`
   block or convert images. UI classes are `@MainActor`.
 - **Colours.** Use `Palette` (dynamic colours following the theme), not fixed colours. The theme is applied with

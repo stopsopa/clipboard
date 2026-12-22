@@ -38,9 +38,10 @@ No `xattr` needed for an own build. With [xx](https://github.com/stopsopa/xx): `
 | --- | --- |
 | ⌘` (configurable) | open or close the window |
 | ↑ ↓ | select |
-| ↩ or double click | paste; for an image a small menu asks how (↑ ↓ ↩, or 1 2 3, ⎋ cancels) |
-| Space, or click on a text | full preview on / off |
-| click on an image | open the image editor |
+| ↩, or click the left third of a row | paste; for an image a small menu asks how (↑ ↓ ↩, or 1 2 3, ⎋ cancels) |
+| Space, or click the middle of a row | full preview on / off |
+| E, or click the right third of an image | open the image editor |
+| double click outside the left third | paste |
 | → ← | show / hide the versions of an image |
 | ⌫ or ⌦ | delete the selected item (✕ in the row asks first) |
 | ⌘F (configurable) | search on / off |
@@ -52,7 +53,10 @@ To quit the app use the gear in the bottom left corner of the window, or the ico
 
 Image rows show the format, the resolution and the file size.
 
-**Editor.** A click on an image opens it in a window with tools: line, arrow, rectangle, oval, text, crop, colour,
+A row has three sections, shown when the mouse is over it: the left third pastes, the middle previews, the right
+third edits an image.
+
+**Editor.** A click on the right third of an image (or E) opens it in a window with tools: line, arrow, rectangle, oval, text, crop, colour,
 thickness, undo. Crop keeps the ratio, Shift frees it; Shift also makes lines straight and rectangles square.
 Below the image: format (AVIF, JPEG, PNG), quality and size, with the resulting dimensions and file size shown
 while you drag. A vertical bar over the image compares both: left of it the image as edited, right of it the
