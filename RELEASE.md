@@ -19,7 +19,7 @@ commits on main ──> release-please keeps PR "chore(main): release x.y.z" up 
 | file | role |
 | --- | --- |
 | `.github/workflows/release.yml` | job `release-please` (pull request, tag, release) and job `build` (app files) |
-| `.github/workflows/ci.yml` | tests + build on other branches and on pull requests (also on the release pull request), releases nothing |
+| `.github/workflows/ci.yml` | tests + build on other branches and on pull requests, releases nothing. Not started for the release pull request |
 | `release-please-config.json` | what is released: release type `simple`, tags `vx.y.z` |
 | `.release-please-manifest.json` | the last released version, release-please counts from it |
 | `version.txt` | the version, the only file with it. `scripts/build-app.sh` reads it |
@@ -149,4 +149,8 @@ a step importing it into a keychain of the runner, and its name passed to `scrip
 - Wrong line in the changelog before the release: a lasting fix is a correct commit message, edits of
   `CHANGELOG.md` in the release pull request are overwritten by the next push to `main`.
 - Below `1.0.0` the rules stay the same here: a `feat` is a minor bump.
+- No checks run on the release pull request, on purpose. It is opened by GitHub Actions, and GitHub holds
+  workflows of such pull requests with "This workflow is awaiting approval from a maintainer" after every
+  update. `ci.yml` therefore skips pull requests which change only `CHANGELOG.md`, `version.txt` and the manifest.
+  The code is tested by job `build` after the merge.
 - Tags live on `main`. The release branch exists only as long as its pull request is open.
