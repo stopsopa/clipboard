@@ -10,7 +10,7 @@ import Combine
         openEditor: { [weak self] item in self?.openEditor(item) })
     private let floatingImage = FloatingImage()
     private lazy var selection = SelectionWatcher { [weak self] image, point in
-        self?.floatingImage.show(image, title: "Selected image", near: point)
+        self?.showFloating(image, "Selected image", near: point)
     }
     private var editors: [EditorWindowController] = []
     private lazy var settings = SettingsWindow(model: model) { [weak self] recording in
@@ -27,7 +27,7 @@ import Combine
 
         model.onHistoryChange = { [weak self] in self?.popup.historyChanged() }
         model.onTokenCopied = { [weak self] image in
-            self?.floatingImage.show(image, title: "Saved as image", near: NSEvent.mouseLocation)
+            self?.showFloating(image, "Saved as image", near: NSEvent.mouseLocation)
         }
         selection.setEnabled(model.config.previewSelectedTokens)
         model.onConfigChange = { [weak self] old in self?.configChanged(from: old) }
@@ -53,6 +53,19 @@ import Combine
         if old.theme != model.config.theme { NSApp.appearance = model.config.theme.appearance }
         selection.setEnabled(model.config.previewSelectedTokens)
         popup.configChanged(from: old)
+    }
+
+    /// The preview of a cpavif_ image, at the size the user gave it last time.
+    private func showFloating(_ image: ClipContent, _ title: String, near point: NSPoint) {
+        floatingImage.onResize = { [weak self] size in
+            self?.model.config.floatingWidth = size.width
+            self?.model.config.floatingHeight = size.height
+        }
+        let config = model.config
+        floatingImage.show(
+            image, title: title, near: point,
+            size: config.floatingWidth > 0 && config.floatingHeight > 0
+                ? CGSize(width: config.floatingWidth, height: config.floatingHeight) : nil)
     }
 
     private func openEditor(_ item: ItemSummary) {

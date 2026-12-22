@@ -17,6 +17,9 @@ struct Config: Codable, Equatable {
     var previewSelectedTokens = false
     /// Place of the comparison bar in the image editor, 0 = left edge, 1 = right edge.
     var editorCompare = 0.9
+    /// Size the user gave the preview of a copied cpavif_ image, 0 = not resized yet.
+    var floatingWidth = 0.0
+    var floatingHeight = 0.0
     var previewLines = 3
     var thumbnailWidth = 400
     var thumbnailHeight = 120

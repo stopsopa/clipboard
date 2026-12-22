@@ -72,7 +72,8 @@ version, the original stays untouched. Versions are listed with → and hidden w
 
 **Images as text.** An image can be pasted as the text `cpavif_` followed by an AVIF file written with digits and letters only (base62), so a double click
 selects all of it; Copying such a text anywhere saves it to the history as an image again, also when it was wrapped into several
-lines. A small window shows the image at the mouse: resize it to see details, close it with its x or Esc.
+lines. A small window shows the image at the mouse: resize it to see details (the size is remembered), close it
+with its x or Esc.
 
 ## Transformer scripts
 
