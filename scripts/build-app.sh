@@ -12,7 +12,8 @@
 # The version comes from version.txt, which only release-please changes (see RELEASE.md).
 # The window shows it only in builds of the release pipeline, which sets RELEASE=true:
 #   RELEASE=true /bin/bash scripts/build-app.sh   # window shows e.g. "v0.1.0"
-# Any other build shows "dev", because it may contain changes which are not released yet.
+# Any other build shows the first 5 characters of the commit it was built from, e.g. "391b6",
+# because it may contain changes which are not released yet. Outside of git it shows "dev".
 
 set -e
 
@@ -65,8 +66,11 @@ for KEY in CFBundleShortVersionString CFBundleVersion; do
   /usr/libexec/PlistBuddy -c "Set :${KEY} ${VERSION}" "${APP}/Contents/Info.plist"
 done
 if [[ "${RELEASE}" == "true" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :ClipboardVersionLabel v${VERSION}" "${APP}/Contents/Info.plist"
+  LABEL="v${VERSION}"
+else
+  LABEL="$(git -C "${_ROOT}" rev-parse HEAD 2> /dev/null | cut -c1-5)"
 fi
+/usr/libexec/PlistBuddy -c "Set :ClipboardVersionLabel ${LABEL:-dev}" "${APP}/Contents/Info.plist"
 codesign --force --sign "${SIGN_IDENTITY}" "${APP}"
 
-echo "Built ${APP} ${VERSION}"
+echo "Built ${APP} ${VERSION} (${LABEL:-dev})"

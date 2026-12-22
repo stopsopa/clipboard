@@ -170,7 +170,8 @@ struct FailureBanner: View {
 }
 
 struct BottomBar: View {
-    /// Written into Info.plist by scripts/build-app.sh: the version in released builds, else "dev".
+    /// Written into Info.plist by scripts/build-app.sh: the version in released builds,
+    /// else the beginning of the commit hash.
     private static let version =
         Bundle.main.object(forInfoDictionaryKey: "ClipboardVersionLabel") as? String ?? "dev"
 

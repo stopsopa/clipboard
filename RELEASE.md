@@ -22,7 +22,7 @@ commits on main ──> release-please keeps PR "chore(main): release x.y.z" up 
 | `.github/workflows/ci.yml` | tests + build on other branches and pull requests, releases nothing |
 | `release-please-config.json` | what is released |
 | `.release-please-manifest.json` | the last released version, release-please counts from it |
-| `version.txt` | the version, `scripts/build-app.sh` writes it into the app. The window shows it next to the gear, local builds show `dev` |
+| `version.txt` | the version, `scripts/build-app.sh` writes it into the app. The window shows it next to the gear, local builds show the first 5 characters of the commit hash |
 | `CHANGELOG.md` | created by the first release |
 
 Only release-please changes `version.txt`, the manifest and `CHANGELOG.md`.
