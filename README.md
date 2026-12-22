@@ -68,7 +68,7 @@ version, the original stays untouched. Versions are listed with → and hidden w
 
 1. **Image**: the picture itself.
 2. **Path to a temporary file**: the image is written to a file in the private temporary folder of your user
-   and its path is pasted, e.g. for a terminal. Files older than a week are removed.
+   and its path is pasted, e.g. for a terminal. macOS removes these files on its own after some days.
 3. **Text (cpavif_…)**: see below.
 
 **Images as text.** An image can be pasted as the text `cpavif_` followed by an AVIF file written with digits and letters only (base62), so a double click

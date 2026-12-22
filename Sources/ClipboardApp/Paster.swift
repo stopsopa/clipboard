@@ -41,7 +41,8 @@ enum Paster {
     }
 
     /// Where images pasted "as a path" are written. Inside the private temporary folder of
-    /// the user, which macOS cleans on its own; files older than a week are removed here too.
+    /// the user, which macOS cleans on its own (files not used for some days, and on restart),
+    /// so this app never removes them.
     static let temporaryFolder = FileManager.default.temporaryDirectory
         .appending(path: "Clipboard", directoryHint: .isDirectory)
 
@@ -50,14 +51,6 @@ enum Paster {
         let files = FileManager.default
         try files.createDirectory(
             at: temporaryFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let weekAgo = Date().addingTimeInterval(-7 * 24 * 3600)
-        for old in (try? files.contentsOfDirectory(
-            at: temporaryFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            if let changed = try? old.resourceValues(forKeys: [.contentModificationDateKey])
-                .contentModificationDate, changed < weekAgo {
-                try? files.removeItem(at: old)
-            }
-        }
         let subtype = content.mime.split(separator: "/").last.map(String.init) ?? "bin"
         let file = temporaryFolder.appending(path: "image-\(itemID).\(subtype == "jpeg" ? "jpg" : subtype)")
         try content.data.write(to: file, options: .atomic)

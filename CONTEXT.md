@@ -194,7 +194,7 @@ always starts at the first of `ImagePasteMode`:
 | mode | what `Paster.representations` puts on the clipboard |
 | --- | --- |
 | `image` | the image in its format + PNG |
-| `file` | text: the path of `<temporary folder>/Clipboard/image-<id>.<ext>`, written just before (files older than a week are removed) |
+| `file` | text: the path of `<temporary folder>/Clipboard/image-<id>.<ext>`, written just before (never removed by the app: macOS cleans that folder) |
 | `text` | text: `cpavif_...`, always AVIF. An AVIF image is written as it is, other formats are converted at `CpavifToken.conversionQuality` (fixed, not a setting). The item is remembered in table `tokens` |
 
 While the menu is open, `handleKey` gives every key to `handlePasteMenuKey`.
