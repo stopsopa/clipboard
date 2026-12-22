@@ -97,6 +97,22 @@ struct GeneralTab: View {
                 if let message = model.settingsError {
                     Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                 }
+                Toggle("Watch the file and take over its changes", isOn: $model.config.watchSettingsFile)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        Text(model.settingsLog.joined(separator: "\n"))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
+                            .id("log")
+                    }
+                    .frame(height: 84)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                    // The newest line is the last one.
+                    .onChange(of: model.settingsLog, initial: true) { scroll.scrollTo("log", anchor: .bottom) }
+                }
             }
             Section {
                 Toggle("Launch at login", isOn: $launchAtLogin)

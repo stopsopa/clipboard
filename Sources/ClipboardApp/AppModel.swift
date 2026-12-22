@@ -15,6 +15,8 @@ struct Config: Codable, Equatable {
     var theme = Theme.dark
     /// Experimental: show the image when such a text is selected in another app.
     var previewSelectedTokens = false
+    /// Take over changes of the settings file while the app runs.
+    var watchSettingsFile = true
     /// Place of the comparison bar in the image editor, 0 = left edge, 1 = right edge.
     var editorCompare = 0.9
     /// The preview of a text shows it rendered as Markdown (the tab chosen last).
@@ -40,7 +42,8 @@ struct Config: Codable, Equatable {
             database: databasePath, maxItems: itemLimit, openShortcut: openShortcut.text,
             searchShortcut: searchShortcut.text, theme: theme.rawValue, previewLines: previewLines,
             thumbnailMaxWidth: thumbnailWidth, thumbnailMaxHeight: thumbnailHeight, scriptPath: scriptPath,
-            showSelectedCpavif: previewSelectedTokens, transformers: transformers)
+            showSelectedCpavif: previewSelectedTokens, watchConfig: watchSettingsFile,
+            transformers: transformers)
     }
 
     /// Takes the settings read from the file. Scripts keep their identity by position, so that
@@ -62,6 +65,7 @@ struct Config: Codable, Equatable {
         thumbnailHeight = file.thumbnailMaxHeight
         scriptPath = file.scriptPath
         previewSelectedTokens = file.showSelectedCpavif
+        watchSettingsFile = file.watchConfig
         let old = transformers
         transformers = file.transformers.enumerated().map { index, script in
             var script = script
@@ -98,6 +102,7 @@ struct Config: Codable, Equatable {
             guard config != oldValue else { return }
             config.save()
             writeSettingsFile()
+            if config.watchSettingsFile != oldValue.watchSettingsFile { applyWatching() }
             onConfigChange?(oldValue)
         }
     }
@@ -113,33 +118,50 @@ struct Config: Codable, Equatable {
     @Published private(set) var settingsError: String?
     /// The text of the file as this app last saw it, to notice a change made by somebody else.
     private var settingsText: String?
-    private var settingsTimer: Timer?
+    /// What happened to the settings file, newest last, shown in Settings.
+    @Published private(set) var settingsLog: [String] = []
+    private lazy var settingsWatcher = FileWatcher(path: Self.settingsPath) { [weak self] in
+        self?.readSettingsFile(reason: "changed on disk")
+    }
 
     init() {
-        readSettingsFile()
-        // A file watcher would miss editors which replace the file, so the file is looked at
-        // again every two seconds; it is a few hundred bytes.
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readSettingsFile() }
+        readSettingsFile(reason: "app started")
+        applyWatching()
+    }
+
+    /// Starts or stops watching the file, as the setting says.
+    private func applyWatching() {
+        if config.watchSettingsFile {
+            // Changes made while nobody watched.
+            if !settingsLog.isEmpty { readSettingsFile(reason: "watching switched on") }
+            logSettings(settingsWatcher.start() ? "watching for changes" : "the folder of the file can't be watched")
+        } else {
+            settingsWatcher.stop()
+            logSettings("watching switched off, the file is read only when the app starts")
         }
-        timer.tolerance = 1
-        RunLoop.main.add(timer, forMode: .common)
-        settingsTimer = timer
+    }
+
+    private func logSettings(_ message: String) {
+        let time = Date().formatted(date: .omitted, time: .standard)
+        settingsLog = Array((settingsLog + ["\(time)  \(message)"]).suffix(200))
     }
 
     /// Takes over the file when it differs from what was seen last. A missing file is written.
-    func readSettingsFile() {
+    func readSettingsFile(reason: String) {
         let path = Self.settingsPath
         guard FileManager.default.fileExists(atPath: path) else {
             settingsError = nil
             settingsText = nil
+            logSettings("\(reason): no file")
             writeSettingsFile()
             return
         }
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
             settingsError = "The settings file can't be read: \(path)"
+            logSettings("\(reason): the file can't be read")
             return
         }
+        // Also the echo of this app's own write.
         guard text != settingsText else { return }
         settingsText = text
         do {
@@ -147,6 +169,7 @@ struct Config: Codable, Equatable {
             try new.apply(SettingsFile.parse(text, defaults: Config().settingsFile, home: NSHomeDirectory()))
             settingsError = nil
             let old = config
+            logSettings("\(reason): " + (old == new ? "read, no setting differs" : "read, \(Self.differences(old, new))"))
             config = new
             if old.databasePath != new.databasePath { openDatabase(at: new.databasePath) }
             else if old.itemLimit != new.itemLimit { applyLimit() }
@@ -154,7 +177,27 @@ struct Config: Codable, Equatable {
             writeSettingsFile()
         } catch {
             settingsError = "Settings file, \(error.localizedDescription)"
+            logSettings("\(reason): error, \(error.localizedDescription). Settings stay as they were")
         }
+    }
+
+    /// Names of the settings which differ, for the log.
+    private static func differences(_ old: Config, _ new: Config) -> String {
+        let a = old.settingsFile, b = new.settingsFile
+        var names: [String] = []
+        if a.database != b.database { names.append("database") }
+        if a.maxItems != b.maxItems { names.append("max_items") }
+        if a.openShortcut != b.openShortcut { names.append("open_shortcut") }
+        if a.searchShortcut != b.searchShortcut { names.append("search_shortcut") }
+        if a.theme != b.theme { names.append("theme") }
+        if a.previewLines != b.previewLines { names.append("preview_lines") }
+        if a.thumbnailMaxWidth != b.thumbnailMaxWidth { names.append("thumbnail_max_width") }
+        if a.thumbnailMaxHeight != b.thumbnailMaxHeight { names.append("thumbnail_max_height") }
+        if a.scriptPath != b.scriptPath { names.append("script_path") }
+        if a.showSelectedCpavif != b.showSelectedCpavif { names.append("show_selected_cpavif") }
+        if a.watchConfig != b.watchConfig { names.append("watch_config") }
+        if a.transformers != b.transformers { names.append("transformers (\(b.transformers.count))") }
+        return "changed: " + names.joined(separator: ", ")
     }
 
     private func writeSettingsFile() {
@@ -167,8 +210,10 @@ struct Config: Codable, Equatable {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try text.write(to: url, atomically: true, encoding: .utf8)
             settingsText = text
+            logSettings("written by the app")
         } catch {
             settingsError = "The settings file can't be written: \(error.localizedDescription)"
+            logSettings("the file can't be written: \(error.localizedDescription)")
         }
     }
 

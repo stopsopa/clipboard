@@ -22,12 +22,14 @@ public struct SettingsFile: Equatable, Sendable {
     public var thumbnailMaxHeight: Int
     public var scriptPath: String
     public var showSelectedCpavif: Bool
+    /// Take over changes of this file while the app runs.
+    public var watchConfig: Bool
     public var transformers: [Transformer]
 
     public init(
         database: String, maxItems: Int, openShortcut: String, searchShortcut: String, theme: String,
         previewLines: Int, thumbnailMaxWidth: Int, thumbnailMaxHeight: Int, scriptPath: String,
-        showSelectedCpavif: Bool, transformers: [Transformer]
+        showSelectedCpavif: Bool, watchConfig: Bool, transformers: [Transformer]
     ) {
         self.database = database
         self.maxItems = maxItems
@@ -39,6 +41,7 @@ public struct SettingsFile: Equatable, Sendable {
         self.thumbnailMaxHeight = thumbnailMaxHeight
         self.scriptPath = scriptPath
         self.showSelectedCpavif = showSelectedCpavif
+        self.watchConfig = watchConfig
         self.transformers = transformers
     }
 
@@ -68,7 +71,8 @@ public struct SettingsFile: Equatable, Sendable {
         var text = """
             # Settings of Clipboard (https://github.com/stopsopa/clipboard).
             #
-            # The app reads this file when it starts and again a moment after it was saved.
+            # The app reads this file when it starts, and again right after it was saved while
+            # watch_config below is true.
             # The app also writes it: after every change made in its Settings window, and after
             # reading it, to bring back missing keys and these comments. Comments added by hand
             # are lost then. A file with an error is left alone until it is fixed; the error is
@@ -121,6 +125,13 @@ public struct SettingsFile: Equatable, Sendable {
             # default: \(defaults.showSelectedCpavif)
             # values: true, false
             show_selected_cpavif: \(showSelectedCpavif)
+
+            # Watch this file and take over its changes while the app runs. With false the file is
+            # read only when the app starts, and the watching can be switched on again only in
+            # the Settings window (or by starting the app again).
+            # default: \(defaults.watchConfig)
+            # values: true, false
+            watch_config: \(watchConfig)
 
             # Scripts which change the content, in the order they run. Each one has:
             #   label:    name shown on its switch in the history window
@@ -219,6 +230,7 @@ public struct SettingsFile: Equatable, Sendable {
                 file.thumbnailMaxHeight = try integer(text, key, thumbnailHeightRange, number)
             case "script_path": file.scriptPath = text
             case "show_selected_cpavif": file.showSelectedCpavif = try boolean(text, key, number)
+            case "watch_config": file.watchConfig = try boolean(text, key, number)
             default: throw ParseError(line: number, message: "unknown setting \"\(key)\"")
             }
         }

@@ -82,8 +82,9 @@ with its x or Esc.
 
 Everything set in the Settings window is kept in `~/.clipboard/config.yaml`: the database file, the item limit,
 both shortcuts, the theme, the size of previews, and all transformer scripts. The app writes the file with a
-comment above every setting (its default and possible values), and takes over a change made by hand within a
-few seconds. A file with an error is left alone, and the error is shown in Settings.
+comment above every setting (its default and possible values), and takes over a change made by hand right
+after the file is saved (the file is watched; a switch in Settings > General turns that off, and a small log
+there shows every read and write). A file with an error is left alone, and the error is shown in Settings.
 
 ## Transformer scripts
 

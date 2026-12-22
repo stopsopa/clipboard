@@ -9,7 +9,7 @@ import Testing
             database: "/Users/somebody/Library/Application Support/Clipboard/clipboard.sqlite", maxItems: 1000,
             openShortcut: "cmd+`", searchShortcut: "cmd+f", theme: "dark", previewLines: 3,
             thumbnailMaxWidth: 400, thumbnailMaxHeight: 120, scriptPath: "/usr/bin:/bin",
-            showSelectedCpavif: false, transformers: [])
+            showSelectedCpavif: false, watchConfig: true, transformers: [])
     }
 
     private func parse(_ text: String) throws -> SettingsFile {
@@ -28,6 +28,7 @@ import Testing
         file.openShortcut = "ctrl+shift+\""
         file.theme = "light"
         file.showSelectedCpavif = true
+        file.watchConfig = false
         var script = Transformer(label: "Trim \"it\" # not a comment", path: "/Users/somebody/bin/trim.sh")
         script.phase = .copy
         script.include = ["text/*", "image/png"]

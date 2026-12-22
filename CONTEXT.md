@@ -93,6 +93,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `Editor/CanvasView.swift` | the drawing area: mouse → shapes, moves, crop frame, text field |
 | `Editor/EditorWindow.swift` | the editor window, its toolbar and export controls (SwiftUI), Save |
 | `FloatingImage.swift` | a small resizable window with a picture at the mouse, closed with x or Esc; never takes the keyboard |
+| `FileWatcher.swift` | reports changes of one file (in-place writes and replaced files), used for the settings file |
 | `SelectionWatcher.swift` | experimental: reads the selection of other apps to find a `cpavif_` text |
 | `Settings/*.swift` | the Settings window, one view per tab |
 
@@ -145,7 +146,9 @@ Settings are not in the database. They live in two places:
 - **`~/.clipboard/config.yaml`** (`SettingsFile` in the core, `AppModel.readSettingsFile` / `writeSettingsFile`):
   database path, item limit, both shortcuts, theme, preview lines, thumbnail size, `PATH` of scripts, the
   experimental selection preview, and all scripts. The app writes it complete after every change, with a comment
-  above each key (default, possible values); it reads it at start and looks at it every 2 seconds. The file wins
+  above each key (default, possible values); it reads it at start and after every change of it on disk
+  (`FileWatcher`: kernel events of the file and of its folder; setting `watch_config` / `Config.watchSettingsFile`
+  switches that off). `AppModel.settingsLog` records every read and write, shown in Settings > General. The file wins
   over `UserDefaults`. A file with an error is never overwritten: `AppModel.settingsError` is shown in Settings
   and in the bottom bar. Environment variable `CLIPBOARD_CONFIG` gives another path (**set it in any test
   harness**, otherwise the real file of the user is written). The YAML reader is own code and knows only
