@@ -61,6 +61,14 @@ struct GeneralTab: View {
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in setLaunchAtLogin(on) }
             }
+            Section {
+                HStack {
+                    Text("Stops recording the clipboard until the app is opened again.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Quit Clipboard") { NSApp.terminate(nil) }
+                }
+            }
         }
         .formStyle(.grouped)
         .onAppear {
