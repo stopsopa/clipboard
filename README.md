@@ -76,6 +76,13 @@ selects all of it; Copying such a text anywhere saves it to the history as an im
 lines. A small window shows the image at the mouse: resize it to see details (the size is remembered), close it
 with its x or Esc.
 
+## Settings file
+
+Everything set in the Settings window is kept in `~/.clipboard/config.yaml`: the database file, the item limit,
+both shortcuts, the theme, the size of previews, and all transformer scripts. The app writes the file with a
+comment above every setting (its default and possible values), and takes over a change made by hand within a
+few seconds. A file with an error is left alone, and the error is shown in Settings.
+
 ## Transformer scripts
 
 Add them in Settings > Transformers. Enabled scripts run from top to bottom and each gets the previous one's output.

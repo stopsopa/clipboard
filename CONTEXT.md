@@ -63,6 +63,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `MimeRule.swift` | include / exclude glob patterns for MIME types |
 | `ScriptRunner.swift` | runs one script: stdin in, stdout out, timeout, limits |
 | `TransformPipeline.swift` | `Transformer` (the config of one script) and the chain of them |
+| `SettingsFile.swift` | text of `~/.clipboard/config.yaml`: writes it with comments, reads it back, reports errors with their line |
 | `ImageCodec.swift` | `ImageFormat` (avif, jpeg, png), decode, scale, encode |
 | `Annotations.swift` | `Annotation` (a shape drawn in the editor), `ShapeRenderer` (draw, flatten into pixels), `CropMath` |
 | `MarkdownRenderer.swift` | Markdown → styled text for the preview. Parsing is Foundation's `AttributedString(markdown:)`, no library; this adds fonts, indents, bullets, table columns |
@@ -73,7 +74,7 @@ around it (Info.plist, icon, version label) and signs it.
 | file | role |
 | --- | --- |
 | `main.swift`, `AppDelegate.swift` | start, menu bar icon, wiring of everything below |
-| `AppModel.swift` | `Config` (all settings) and `AppModel` (shared state: config, open store, failures) |
+| `AppModel.swift` | `Config` (all settings) and `AppModel` (shared state: config, the settings file, open store, failures) |
 | `PasteboardMonitor.swift` | polls the clipboard and saves new content |
 | `Paster.swift` | writes to the clipboard and presses ⌘V |
 | `Keyboard.swift` | `Shortcut`, `HotKey` (Carbon global shortcut), key names for the current layout |
@@ -133,9 +134,19 @@ Versions (rows with `parent_id`), made by the editor:
 - Search uses the SQL function `contains_text` because `LIKE` ignores case only for ASCII.
 - **Schema change = a new `registerMigration("v3")`**. Never edit `v1` or `v2`: users have files created by them.
 
-Settings are not in the database: `Config` is stored as one JSON value in `UserDefaults` (domain
-`com.stopsopa.clipboard`, key `config`). `Config.load()` merges saved keys over the defaults, so a new field with
-a default value needs no migration.
+Settings are not in the database. They live in two places:
+
+- **`~/.clipboard/config.yaml`** (`SettingsFile` in the core, `AppModel.readSettingsFile` / `writeSettingsFile`):
+  database path, item limit, both shortcuts, theme, preview lines, thumbnail size, `PATH` of scripts, the
+  experimental selection preview, and all scripts. The app writes it complete after every change, with a comment
+  above each key (default, possible values); it reads it at start and looks at it every 2 seconds. The file wins
+  over `UserDefaults`. A file with an error is never overwritten: `AppModel.settingsError` is shown in Settings
+  and in the bottom bar. Environment variable `CLIPBOARD_CONFIG` gives another path (**set it in any test
+  harness**, otherwise the real file of the user is written). The YAML reader is own code and knows only
+  `key: value` lines and the list of scripts.
+- **`UserDefaults`** (domain `com.stopsopa.clipboard`, key `config`): the whole `Config` as one JSON value, so
+  also what the windows remember (sizes, sort order, last tab, comparison bar). `Config.load()` merges saved keys
+  over the defaults, so a new field with a default value needs no migration.
 
 ## Flows
 
@@ -272,7 +283,7 @@ Settings (Quit is in its General tab); the version label is next to it.
 
 | task | where |
 | --- | --- |
-| new setting | field with default in `Config` (`AppModel.swift`), control in a tab of `Settings/BasicTabs.swift`, react in `AppDelegate.configChanged` or `PopupController.configChanged` if needed |
+| new setting | field with default in `Config` (`AppModel.swift`), key with comment in `SettingsFile` (render, parse, `Config.settingsFile`, `Config.apply`), control in a tab of `Settings/BasicTabs.swift`, react in `AppDelegate.configChanged` or `PopupController.configChanged` if needed |
 | new column or table | new migration in `Database.swift`, queries in `ItemStore.swift`, test in `StoreTests.swift` |
 | new sort order | case in `SortOrder` + `ORDER BY` in `ItemStore.list`; the menu in `TopBar` lists all cases |
 | new clipboard type | `TypeDetector` (`imageTypes`, `read`, `resolve`), `Paster.representations` for writing it back, drawing in `ItemCell` and `PreviewPanel` |

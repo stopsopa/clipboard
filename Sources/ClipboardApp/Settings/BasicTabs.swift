@@ -57,6 +57,22 @@ struct GeneralTab: View {
                     """)
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Settings file") {
+                LabeledContent("File") {
+                    Text(AppModel.settingsPath).textSelection(.enabled).multilineTextAlignment(.trailing)
+                }
+                HStack {
+                    Text("Holds everything set in this window. It can be edited by hand, changes are taken over in a moment.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: AppModel.settingsPath)])
+                    }
+                }
+                if let message = model.settingsError {
+                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                }
+            }
             Section {
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in setLaunchAtLogin(on) }

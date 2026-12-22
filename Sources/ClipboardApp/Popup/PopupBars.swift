@@ -192,7 +192,7 @@ struct BottomBar: View {
             .help("Settings")
             .accessibilityLabel("Settings")
             Text(Self.version).foregroundStyle(.secondary).fixedSize()
-            if let message = model.databaseError ?? state.notice {
+            if let message = model.databaseError ?? model.settingsError ?? state.notice {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .lineLimit(1)
