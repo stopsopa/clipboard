@@ -182,6 +182,35 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
         TypeDetector.image(from: ImageCodec.encode(testImage(width, 60), as: .png, quality: 1)!)!
     }
 
+    /// Copying the cpavif_ text of an image which is in the history must not save it again.
+    @Test func textOfAStoredImageFindsIt() throws {
+        let store = try makeStore()
+        let screenshot = try store.add(image(), sourceApp: nil, limit: 0)
+        let avifVersion = try #require(TypeDetector.image(
+            from: ImageCodec.encode(testImage(40, 60), as: .avif, quality: 0.5)!))
+        let version = try store.addVersion(avifVersion, parent: screenshot)
+        try store.add(.init(text: "newer"), sourceApp: nil, limit: 0)
+
+        // A version made by the editor: its text holds the stored file itself.
+        let fromVersion = try #require(CpavifToken.decode(CpavifToken.string(for: avifVersion)!))
+        #expect(try store.useExisting(tokenImage: fromVersion) == version)
+        #expect(try store.list(sort: .recentlyUsed).first?.id == screenshot)
+
+        // A PNG had to be converted for its text, so the files differ: found by what was remembered.
+        let stored = try #require(try store.content(id: screenshot))
+        let avif = try #require(CpavifToken.avif(for: stored))
+        let fromPng = try #require(CpavifToken.decode(CpavifToken.string(from: avif)))
+        #expect(try store.useExisting(tokenImage: fromPng) == nil)
+        try store.rememberToken(avif: avif, item: screenshot)
+        #expect(try store.useExisting(tokenImage: fromPng) == screenshot)
+
+        // Deleting the image forgets its texts.
+        try store.delete(id: screenshot)
+        #expect(try store.useExisting(tokenImage: fromPng) == nil)
+        #expect(try store.useExisting(tokenImage: fromVersion) == nil)
+        #expect(try store.count() == 1)
+    }
+
     @Test func versionsBelongToTheirImage() throws {
         let store = try makeStore()
         let parent = try store.add(image(), sourceApp: nil, limit: 0)

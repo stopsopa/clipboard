@@ -384,13 +384,14 @@ import SwiftUI
         let pipeline = transform ? model.pipeline : TransformPipeline(transformers: [])
         let source = items.first { $0.id == id }?.sourceApp
         let session = session
-        let tokenQuality = Double(model.config.tokenQuality) / 100
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
                 guard let content = try store.content(id: id) else { throw CocoaError(.fileNoSuchFile) }
                 return try Paster.representations(
                     of: try pipeline.run(content, phase: .paste, sourceApp: source),
-                    mode: mode, tokenQuality: tokenQuality, itemID: id)
+                    mode: mode, itemID: id,
+                    // Copying this text later must find this item instead of saving a new image.
+                    onToken: { try? store.rememberToken(avif: $0, item: id) })
             }
             DispatchQueue.main.async {
                 guard session == self.session else { return }

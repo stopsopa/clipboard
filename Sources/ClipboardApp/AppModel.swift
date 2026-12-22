@@ -13,8 +13,6 @@ struct Config: Codable, Equatable {
     var openShortcut = Shortcut(keyCode: kVK_ANSI_Grave, modifiers: .command)
     var searchShortcut = Shortcut(keyCode: kVK_ANSI_F, modifiers: .command)
     var theme = Theme.dark
-    /// Quality (5 - 99) of images converted to AVIF when they are pasted as "cpavif_..." text.
-    var tokenQuality = 60
     /// Experimental: show the image when such a text is selected in another app.
     var previewSelectedTokens = false
     /// Place of the comparison bar in the image editor, 0 = left edge, 1 = right edge.

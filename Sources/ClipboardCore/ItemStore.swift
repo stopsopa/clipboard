@@ -149,6 +149,37 @@ public final class ItemStore: Sendable {
         }
     }
 
+    /// Remembers that the "cpavif_..." text holding the file `avif` was made from item `id`.
+    public func rememberToken(avif: Data, item id: Int64) throws {
+        try queue.write { db in
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO tokens (hash, item_id) VALUES (?, ?)",
+                arguments: [Self.hash(of: avif), id])
+        }
+    }
+
+    /// For an image which arrived as "cpavif_..." text: finds the item (or version) the text
+    /// was made from, or one with exactly the same file, and moves it to the top instead of
+    /// saving the image a second time. Returns nil when there is no such item.
+    public func useExisting(tokenImage image: ClipContent) throws -> Int64? {
+        let time = now()
+        return try queue.write { db in
+            let known = try Int64.fetchOne(
+                db, sql: "SELECT item_id FROM tokens WHERE hash = ?", arguments: [Self.hash(of: image.data)])
+            // Texts made before the table existed, and versions: compare the files themselves.
+            let found = try known ?? Int64.fetchOne(db, sql: """
+                SELECT id FROM items WHERE data IS NOT NULL AND byte_size = ? AND data = ?
+                ORDER BY parent_id IS NOT NULL, id LIMIT 1
+                """, arguments: [image.data.count, image.data])
+            guard let found else { return nil }
+            try db.execute(sql: """
+                UPDATE items SET last_used_at = ?
+                WHERE id = ? OR id = (SELECT parent_id FROM items WHERE id = ?)
+                """, arguments: [time, found, found])
+            return found
+        }
+    }
+
     public func content(id: Int64) throws -> ClipContent? {
         try queue.read { db in
             guard let row = try Row.fetchOne(
@@ -204,5 +235,9 @@ public final class ItemStore: Sendable {
         hasher.update(data: Data([0]))
         hasher.update(data: content.data)
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func hash(of data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

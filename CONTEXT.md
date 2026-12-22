@@ -98,7 +98,7 @@ around it (Info.plist, icon, version label) and signs it.
 
 ## Data
 
-One table, schema in `Database.swift` (migrations `v1` and `v2`):
+One table of items (and a small table `tokens`, below), schema in `Database.swift` (migrations `v1`, `v2`, `v3`):
 
 ```sql
 CREATE TABLE items (
@@ -132,7 +132,13 @@ Versions (rows with `parent_id`), made by the editor:
 - Rollback journal, not WAL, so the history is a single file. File mode `0600`. `secure_delete = ON`.
 - A missing file is an error, never silently recreated. A SQLite file of another app is refused.
 - Search uses the SQL function `contains_text` because `LIKE` ignores case only for ASCII.
-- **Schema change = a new `registerMigration("v3")`**. Never edit `v1` or `v2`: users have files created by them.
+- **Schema change = a new `registerMigration("v4")`**. Never edit `v1`, `v2` or `v3`: users have files created by them.
+- Table `tokens (hash PRIMARY KEY, item_id REFERENCES items ON DELETE CASCADE)`, migration `v3`: which item a
+  `cpavif_` text was made from, by the SHA-256 of the AVIF file in the text (`ItemStore.rememberToken`, called
+  when an image is pasted as text). A copied `cpavif_` text first goes through `ItemStore.useExisting`: found in
+  `tokens`, or an item / version with exactly the same file, means that item moves to the top and nothing is
+  added. Needed because a version has another `hash` than the same file as an item, and because an image which
+  is not AVIF is converted for its text, so the bytes differ.
 
 Settings are not in the database. They live in two places:
 
@@ -186,7 +192,7 @@ always starts at the first of `ImagePasteMode`:
 | --- | --- |
 | `image` | the image in its format + PNG |
 | `file` | text: the path of `<temporary folder>/Clipboard/image-<id>.<ext>`, written just before (files older than a week are removed) |
-| `text` | text: `cpavif_...`, always AVIF, other formats are converted at `Config.tokenQuality` |
+| `text` | text: `cpavif_...`, always AVIF. An AVIF image is written as it is, other formats are converted at `CpavifToken.conversionQuality` (fixed, not a setting). The item is remembered in table `tokens` |
 
 While the menu is open, `handleKey` gives every key to `handlePasteMenuKey`.
 

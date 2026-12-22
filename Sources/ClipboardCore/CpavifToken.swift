@@ -16,13 +16,22 @@ public enum CpavifToken {
 
     public static func string(from avif: Data) -> String { prefix + base62(avif) }
 
-    /// The text for an image. An image in another format is converted to AVIF at `quality` (0 to 1).
-    public static func string(for content: ClipContent, quality: Double) -> String? {
+    /// Quality of the conversion of an image which is not AVIF yet. Not a setting: who wants
+    /// another quality or size saves a version in the image editor and pastes that one.
+    public static let conversionQuality = 0.6
+
+    /// The AVIF file a text stands for. An AVIF image is taken as it is, byte for byte; an
+    /// image in another format is converted at `quality` (0 to 1).
+    public static func avif(for content: ClipContent, quality: Double = conversionQuality) -> Data? {
         guard !content.isText else { return nil }
-        if content.mime == ImageFormat.avif.mime { return string(from: content.data) }
-        guard let image = ImageCodec.decode(content.data),
-              let avif = ImageCodec.encode(image, as: .avif, quality: quality) else { return nil }
-        return string(from: avif)
+        if content.mime == ImageFormat.avif.mime { return content.data }
+        guard let image = ImageCodec.decode(content.data) else { return nil }
+        return ImageCodec.encode(image, as: .avif, quality: quality)
+    }
+
+    /// The text for an image, see `avif(for:quality:)`.
+    public static func string(for content: ClipContent, quality: Double = conversionQuality) -> String? {
+        avif(for: content, quality: quality).map(string(from:))
     }
 
     /// Cheap test before reading a long text.

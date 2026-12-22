@@ -10,10 +10,11 @@ enum Paster {
     }
 
     /// Builds the clipboard entry. Converts images and writes files, so call it off the main
-    /// thread. `mode` matters only for an image; `tokenQuality` (0 to 1) and `itemID` are
-    /// used by the text and the file mode.
+    /// thread. `mode` matters only for an image; `itemID` names the file of the file mode.
+    /// `onToken` gets the AVIF file written as cpavif_ text, to remember where it came from.
     static func representations(
-        of content: ClipContent, mode: ImagePasteMode = .image, tokenQuality: Double = 0.6, itemID: Int64 = 0
+        of content: ClipContent, mode: ImagePasteMode = .image, itemID: Int64 = 0,
+        onToken: (Data) -> Void = { _ in }
     ) throws -> [(NSPasteboard.PasteboardType, Data)] {
         var result: [(NSPasteboard.PasteboardType, Data)] = [(PasteboardMonitor.ownContent, Data())]
         if content.isText {
@@ -32,10 +33,9 @@ enum Paster {
         case .file:
             result.append((.string, Data(try temporaryFile(for: content, itemID: itemID).utf8)))
         case .text:
-            guard let token = CpavifToken.string(for: content, quality: tokenQuality) else {
-                throw PasteError.notConvertible
-            }
-            result.append((.string, Data(token.utf8)))
+            guard let avif = CpavifToken.avif(for: content) else { throw PasteError.notConvertible }
+            onToken(avif)
+            result.append((.string, Data(CpavifToken.string(from: avif).utf8)))
         }
         return result
     }

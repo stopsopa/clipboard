@@ -45,15 +45,11 @@ struct GeneralTab: View {
                 }
             }
             Section("Images as text") {
-                Stepper("Quality of images pasted as cpavif_ text: \(model.config.tokenQuality)",
-                        value: $model.config.tokenQuality, in: 5...95, step: 5)
                 Toggle("Show the image when a cpavif_ text is selected in another app (experimental)",
                        isOn: $model.config.previewSelectedTokens)
                 Text("""
-                    Pasting an image asks how: as an image, as the path to a temporary file, or as \
-                    cpavif_ text. Copying a cpavif_ text always saves it as an image. The preview of a selection \
-                    reads the selected text through the Accessibility permission and works only in apps \
-                    which expose it, for example iTerm2.
+                    Reads the selected text through the Accessibility permission, so it works only in \
+                    apps which expose their selection. How to try it: SHOW_IN_OTHER_APPS.md in the repository.
                     """)
                     .font(.caption).foregroundStyle(.secondary)
             }

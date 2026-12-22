@@ -72,8 +72,10 @@ version, the original stays untouched. Versions are listed with → and hidden w
 3. **Text (cpavif_…)**: see below.
 
 **Images as text.** An image can be pasted as the text `cpavif_` followed by an AVIF file written with digits and letters only (base62), so a double click
-selects all of it; Copying such a text anywhere saves it to the history as an image again, also when it was wrapped into several
-lines. A small window shows the image at the mouse: resize it to see details (the size is remembered), close it
+selects all of it. The text holds the image as it is stored (an image which is not AVIF yet is converted; for
+another quality or size save a version in the editor and paste that). Copying such a text anywhere brings the
+image back: the item it was made from moves to the top, and only an image the history doesn't know is saved as
+a new one. It also works when the text was wrapped into several lines. A small window shows the image at the mouse: resize it to see details (the size is remembered), close it
 with its x or Esc.
 
 ## Settings file

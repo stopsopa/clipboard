@@ -51,7 +51,10 @@ import ClipboardCore
                 failure = error as? TransformFailure
             }
             let result = Result {
-                try store.add(
+                // The text of an image which is in the history already: that item goes to the
+                // top, instead of a second copy of the image.
+                if let fromToken, let known = try store.useExisting(tokenImage: fromToken) { return known }
+                return try store.add(
                     content, sourceApp: source, transformError: failure?.localizedDescription, limit: limit)
             }
             DispatchQueue.main.async {

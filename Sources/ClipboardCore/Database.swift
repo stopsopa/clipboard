@@ -92,6 +92,18 @@ enum Database {
                 CREATE INDEX items_parent_id ON items(parent_id);
                 """)
         }
+        // Which item a "cpavif_..." text was made from, by the hash of the AVIF file in the text.
+        // Copying that text later finds the item again, also when the image had to be converted
+        // to AVIF for the text, so that its bytes differ from the stored ones.
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: """
+                CREATE TABLE tokens (
+                  hash TEXT PRIMARY KEY,
+                  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE
+                );
+                CREATE INDEX tokens_item_id ON tokens(item_id);
+                """)
+        }
         return migrator
     }
 }
