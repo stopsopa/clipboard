@@ -9,6 +9,8 @@ private struct PathText: View {
     let path: String
     /// Which button was pressed last, to show a check mark for a moment.
     @State private var copied: String?
+    /// The button under the mouse.
+    @State private var hovered: String?
 
     private var short: String { SettingsFile.abbreviate(path, home: NSHomeDirectory()) }
 
@@ -27,11 +29,27 @@ private struct PathText: View {
             copied = symbol
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if copied == symbol { copied = nil } }
         } label: {
-            Image(systemName: copied == symbol ? "checkmark" : symbol).frame(width: 14, height: 14)
+            Image(systemName: copied == symbol ? "checkmark" : symbol)
+                .font(.system(size: 11))
+                .foregroundStyle(hovered == symbol ? .primary : .secondary)
+                .frame(width: 22, height: 22)
+                // Lights up under the mouse, darker while pressed.
+                .background(
+                    .primary.opacity(hovered == symbol ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
-        .controlSize(.small)
-        .help(help)
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .onHover { inside in
+            if inside { hovered = symbol } else if hovered == symbol { hovered = nil }
+        }
+        // Own tooltip: the one of the system (.help) appears only after a long wait.
+        .popover(
+            isPresented: Binding(get: { hovered == symbol }, set: { if !$0 && hovered == symbol { hovered = nil } }),
+            arrowEdge: .top
+        ) {
+            Text(help).font(.callout).padding(8).fixedSize()
+        }
         .accessibilityLabel(help)
     }
 }
