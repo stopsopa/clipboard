@@ -117,7 +117,8 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
         let png = try #require(TypeDetector.image(from: ImageCodec.encode(testImage(), as: .png, quality: 1)!))
         let token = try #require(CpavifToken.string(for: png, quality: 0.6))
         #expect(token.hasPrefix("cpavif_"))
-        #expect(token.dropFirst(7).allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+        // Only digits and letters, so a double click selects the whole text.
+        #expect(token.dropFirst(7).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) })
 
         let image = try #require(CpavifToken.decode("  \(token)\n"))
         #expect(image.mime == "image/avif" && image.width == 80 && image.height == 60)
@@ -126,15 +127,49 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
         #expect(TypeDetector.resolve(.text(token)) == image)
     }
 
-    @Test func acceptsStandardBase64() throws {
+    @Test func readsTheFirstFormat() throws {
         let avif = try #require(ImageCodec.encode(testImage(), as: .avif, quality: 0.5))
-        #expect(CpavifToken.decode("cpavif_" + avif.base64EncodedString())?.data == avif)
+        let standard = avif.base64EncodedString()
+        let urlSafe = standard.replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        #expect(CpavifToken.decode("cpavif_" + standard)?.data == avif)
+        #expect(CpavifToken.decode("cpavif_" + urlSafe)?.data == avif)
+    }
+
+    @Test func ignoresLineBreaksAndSpaces() throws {
+        let avif = try #require(ImageCodec.encode(testImage(), as: .avif, quality: 0.5))
+        let token = CpavifToken.string(from: avif)
+        var wrapped = ""
+        for (index, character) in token.enumerated() {
+            wrapped.append(character)
+            if index % 40 == 39 { wrapped += index % 80 == 79 ? " \n  " : "\r\n" }
+        }
+        #expect(wrapped.count > token.count + 10)
+        #expect(CpavifToken.decode(wrapped)?.data == avif)
+    }
+
+    @Test func base62KeepsEveryByte() {
+        for count in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 255, 1000] {
+            for fill in [UInt8(0), 255] {
+                var data = Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 37 &+ 11) })
+                if count > 0 { data[0] = fill; data[count - 1] = fill }
+                let text = CpavifToken.base62(data)
+                #expect(CpavifToken.data(base62: Array(text.utf8)) == data, "\(count) bytes")
+                #expect(text.count <= count * 11 / 8 + 2)
+            }
+        }
+        #expect(CpavifToken.data(base62: Array("zzzzzzzzzzz".utf8)) == nil)
+        #expect(CpavifToken.data(base62: Array("a".utf8)) == nil)
+        #expect(CpavifToken.data(base62: Array("ab-".utf8)) == nil)
     }
 
     @Test func rejectsEverythingElse() {
         let token = CpavifToken.string(from: ImageCodec.encode(testImage(), as: .avif, quality: 0.5)!)
         #expect(CpavifToken.decode("see \(token)") == nil)
         #expect(CpavifToken.decode("\(token) and more") == nil)
+        #expect(CpavifToken.decode("\(token)\n\(token)") == nil)
+        let png = CpavifToken.base62(ImageCodec.encode(testImage(), as: .png, quality: 1)!)
+        #expect(CpavifToken.decode("cpavif_" + png) == nil)
         #expect(CpavifToken.decode("cpavif_") == nil)
         #expect(CpavifToken.decode("cpavif_aGVsbG8") == nil)
         #expect(CpavifToken.string(for: .init(text: "x"), quality: 0.5) == nil)
