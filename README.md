@@ -5,6 +5,21 @@ mouse with a global shortcut, and can pass content through your own scripts.
 
 Requires macOS 15.4 or newer, Apple silicon.
 
+## Install
+
+1. Download `Clipboard-x.y.z-arm64.dmg` from the [latest release](https://github.com/stopsopa/clipboard/releases/latest)
+   and drag Clipboard to Applications.
+2. **Run this once, otherwise macOS refuses to open the app** (it is not signed with an Apple certificate):
+
+   ```sh
+   xattr -cr "/Applications/Clipboard.app"
+   ```
+
+3. Open the app. Settings shows the **Permissions** tab with a button for each permission which is missing.
+
+After every update repeat steps 2 and 3: macOS forgets the permissions of an app signed this way
+([RELEASE.md](RELEASE.md), "Signing"). A build from source keeps them.
+
 ## Build and run
 
 ```sh
@@ -13,8 +28,8 @@ swift test
 open dist/Clipboard.app
 ```
 
-On the first start Settings opens on **Permissions**, with a button for each one that is missing. Releases are
-described in [RELEASE.md](RELEASE.md).
+No `xattr` needed for an own build. With [xx](https://github.com/stopsopa/xx): `xx run`, `xx dev`, `xx stop`
+(`xx help` explains them). Releases are described in [RELEASE.md](RELEASE.md).
 
 ## Keys
 
