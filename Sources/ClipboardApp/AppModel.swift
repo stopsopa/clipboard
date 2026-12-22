@@ -11,6 +11,12 @@ struct Config: Codable, Equatable {
     var openShortcut = Shortcut(keyCode: kVK_ANSI_Grave, modifiers: .command)
     var searchShortcut = Shortcut(keyCode: kVK_ANSI_F, modifiers: .command)
     var theme = Theme.system
+    /// Pasting an image also offers it as "cpavif_..." text (see CpavifToken).
+    var pasteImageAsText = true
+    /// Quality (5 - 99) of images converted to AVIF for that text.
+    var tokenQuality = 60
+    /// Experimental: show the image when such a text is selected in another app.
+    var previewSelectedTokens = false
     var previewLines = 3
     var thumbnailWidth = 400
     var thumbnailHeight = 120
@@ -61,6 +67,8 @@ struct Config: Codable, Equatable {
 
     var onConfigChange: ((_ old: Config) -> Void)?
     var onHistoryChange: (() -> Void)?
+    /// A copied "cpavif_..." text was saved as this image.
+    var onTokenCopied: ((ClipContent) -> Void)?
 
     var pipeline: TransformPipeline {
         TransformPipeline(transformers: config.transformers, searchPath: config.scriptPath)

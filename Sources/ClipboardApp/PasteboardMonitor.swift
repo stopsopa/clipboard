@@ -42,6 +42,8 @@ import ClipboardCore
         let pipeline = model.pipeline, limit = model.config.itemLimit
         queue.async { [weak self] in
             guard var content = TypeDetector.resolve(raw) else { return }
+            // A copied "cpavif_..." text arrives here already as the image it stands for.
+            let fromToken: ClipContent? = if case .text = raw, !content.isText { content } else { nil }
             var failure: TransformFailure?
             do {
                 content = try pipeline.run(content, phase: .copy, sourceApp: source)
@@ -58,6 +60,7 @@ import ClipboardCore
                 if case .failure(let error) = result, self.model.store === store {
                     self.model.databaseFailed(error)
                 }
+                if let fromToken, case .success = result { self.model.onTokenCopied?(fromToken) }
                 self.model.onHistoryChange?()
             }
         }

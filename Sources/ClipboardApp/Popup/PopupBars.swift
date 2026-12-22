@@ -107,6 +107,12 @@ struct TopBar: View {
                     applies: state.selectedMime.map(transformer.accepts) ?? true,
                     failed: state.failure?.error.transformerID == transformer.id)
             }
+            Toggle("cpavif", isOn: $model.config.pasteImageAsText)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .pointerStyle(.link)
+                .opacity(state.selectedMime?.hasPrefix("image/") == false ? 0.45 : 1)
+                .help("Paste an image also as cpavif_ text, for places which take only text")
         }
         .fixedSize()
     }

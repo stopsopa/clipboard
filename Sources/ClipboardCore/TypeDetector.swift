@@ -84,7 +84,8 @@ public enum TypeDetector {
     public static func resolve(_ raw: RawClip) -> ClipContent? {
         switch raw {
         case .text(let text):
-            return ClipContent(text: text)
+            // A copied "cpavif_..." text is an image in disguise.
+            return CpavifToken.decode(text) ?? ClipContent(text: text)
         case .image(let data):
             return image(from: data)
         case .files(let urls):

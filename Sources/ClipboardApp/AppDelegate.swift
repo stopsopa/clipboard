@@ -8,6 +8,10 @@ import Combine
     private lazy var popup = PopupController(
         model: model, openSettings: { [weak self] tab in self?.settings.show(tab) },
         openEditor: { [weak self] item in self?.openEditor(item) })
+    private let toast = ImageToast()
+    private lazy var selection = SelectionWatcher { [weak self] image, point in
+        self?.toast.show(image, title: "Selected image", near: point)
+    }
     private var editors: [EditorWindowController] = []
     private lazy var settings = SettingsWindow(model: model) { [weak self] recording in
         self?.setHotKey(active: !recording)
@@ -22,6 +26,10 @@ import Combine
         makeStatusItem()
 
         model.onHistoryChange = { [weak self] in self?.popup.historyChanged() }
+        model.onTokenCopied = { [weak self] image in
+            self?.toast.show(image, title: "Saved as image", near: NSEvent.mouseLocation)
+        }
+        selection.setEnabled(model.config.previewSelectedTokens)
         model.onConfigChange = { [weak self] old in self?.configChanged(from: old) }
         model.openDatabase()
         setHotKey(active: true)
@@ -43,6 +51,7 @@ import Combine
     private func configChanged(from old: Config) {
         if old.openShortcut != model.config.openShortcut { setHotKey(active: true) }
         if old.theme != model.config.theme { NSApp.appearance = model.config.theme.appearance }
+        selection.setEnabled(model.config.previewSelectedTokens)
         popup.configChanged(from: old)
     }
 

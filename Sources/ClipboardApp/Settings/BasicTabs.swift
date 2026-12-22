@@ -44,6 +44,19 @@ struct GeneralTab: View {
                     Button("Apply", action: saveLimit).disabled(limit == model.config.itemLimit)
                 }
             }
+            Section("Images as text") {
+                Toggle("Add the cpavif_ text when pasting an image", isOn: $model.config.pasteImageAsText)
+                Stepper("Quality of images converted for the text: \(model.config.tokenQuality)",
+                        value: $model.config.tokenQuality, in: 5...95, step: 5)
+                Toggle("Show the image when a cpavif_ text is selected in another app (experimental)",
+                       isOn: $model.config.previewSelectedTokens)
+                Text("""
+                    Copying a cpavif_ text always saves it as an image. The preview of a selection \
+                    reads the selected text through the Accessibility permission and works only in apps \
+                    which expose it, for example iTerm2.
+                    """)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section {
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in setLaunchAtLogin(on) }

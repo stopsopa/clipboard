@@ -304,11 +304,13 @@ import SwiftUI
         let pipeline = transform ? model.pipeline : TransformPipeline(transformers: [])
         let source = items.first { $0.id == id }?.sourceApp
         let session = session
+        let tokenQuality = model.config.pasteImageAsText ? Double(model.config.tokenQuality) / 100 : nil
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
                 guard let content = try store.content(id: id) else { throw CocoaError(.fileNoSuchFile) }
                 return Paster.representations(
-                    of: try pipeline.run(content, phase: .paste, sourceApp: source))
+                    of: try pipeline.run(content, phase: .paste, sourceApp: source),
+                    tokenQuality: tokenQuality)
             }
             DispatchQueue.main.async {
                 guard session == self.session else { return }

@@ -112,6 +112,36 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
     }
 }
 
+@Suite struct CpavifTokenTests {
+    @Test func roundTrip() throws {
+        let png = try #require(TypeDetector.image(from: ImageCodec.encode(testImage(), as: .png, quality: 1)!))
+        let token = try #require(CpavifToken.string(for: png, quality: 0.6))
+        #expect(token.hasPrefix("cpavif_"))
+        #expect(token.dropFirst(7).allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+
+        let image = try #require(CpavifToken.decode("  \(token)\n"))
+        #expect(image.mime == "image/avif" && image.width == 80 && image.height == 60)
+        // An AVIF is used as it is, and copying the text gives the image back.
+        #expect(CpavifToken.string(for: image, quality: 0.1) == token)
+        #expect(TypeDetector.resolve(.text(token)) == image)
+    }
+
+    @Test func acceptsStandardBase64() throws {
+        let avif = try #require(ImageCodec.encode(testImage(), as: .avif, quality: 0.5))
+        #expect(CpavifToken.decode("cpavif_" + avif.base64EncodedString())?.data == avif)
+    }
+
+    @Test func rejectsEverythingElse() {
+        let token = CpavifToken.string(from: ImageCodec.encode(testImage(), as: .avif, quality: 0.5)!)
+        #expect(CpavifToken.decode("see \(token)") == nil)
+        #expect(CpavifToken.decode("\(token) and more") == nil)
+        #expect(CpavifToken.decode("cpavif_") == nil)
+        #expect(CpavifToken.decode("cpavif_aGVsbG8") == nil)
+        #expect(CpavifToken.string(for: .init(text: "x"), quality: 0.5) == nil)
+        #expect(TypeDetector.resolve(.text("cpavif_nope")) == ClipContent(text: "cpavif_nope"))
+    }
+}
+
 @Suite struct VersionTests {
     private func image(_ width: Int = 80) -> ClipContent {
         TypeDetector.image(from: ImageCodec.encode(testImage(width, 60), as: .png, quality: 1)!)!
