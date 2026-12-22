@@ -17,6 +17,9 @@ import SwiftUI
     private let onSaved: (_ version: Int64, _ parent: Int64) -> Void
     private let onClose: (EditorWindowController) -> Void
     private var saved = false
+    /// Key of the remembered window frame in the settings. Saved by hand and not with
+    /// `setFrameAutosaveName`, which works for one window per name, and several editors may be open.
+    private static let frameName = "ImageEditor"
 
     /// Nil when the item is not an image which can be decoded. `compare` is the place of the
     /// comparison bar, `onCompare` gets it when the user moves the bar.
@@ -49,6 +52,8 @@ import SwiftUI
         window.contentView = NSHostingView(rootView: EditorView(model: model, canvas: canvas))
         window.setContentSize(size)
         window.center()
+        // The size and place the user gave the editor last time win over the ones above.
+        window.setFrameUsingName(Self.frameName)
         super.init()
         window.delegate = self
         model.onSave = { [weak self] in self?.save() }
@@ -87,7 +92,13 @@ import SwiftUI
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    func windowWillClose(_ notification: Notification) { onClose(self) }
+    func windowDidEndLiveResize(_ notification: Notification) { window.saveFrame(usingName: Self.frameName) }
+    func windowDidMove(_ notification: Notification) { window.saveFrame(usingName: Self.frameName) }
+
+    func windowWillClose(_ notification: Notification) {
+        window.saveFrame(usingName: Self.frameName)
+        onClose(self)
+    }
 }
 
 private struct CanvasHost: NSViewRepresentable {
