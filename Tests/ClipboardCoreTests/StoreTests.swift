@@ -123,3 +123,16 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         #expect(TypeDetector.detect(Data([0xff, 0x00, 0x12])) == nil)
     }
 }
+
+@Test(arguments: [
+    ("clipboard", "clipboard.sqlite"),
+    ("clipboard.sqlite", "clipboard.sqlite"),
+    ("clipboard.sqlite.sqlite", "clipboard.sqlite"),
+    ("clipboard.db.sqlite", "clipboard.db"),
+    ("clipboard.SQLITE3", "clipboard.SQLITE3"),
+    ("my.history", "my.history.sqlite"),
+])
+func databaseFileName(typed: String, expected: String) {
+    let folder = URL(fileURLWithPath: "/tmp/some.db")
+    #expect(DatabaseFileName.normalize(folder.appending(path: typed)).path == "/tmp/some.db/" + expected)
+}

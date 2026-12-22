@@ -1,3 +1,4 @@
+import ClipboardCore
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
@@ -9,7 +10,7 @@ struct GeneralTab: View {
     @State private var limit = 1000
     @State private var launchAtLogin = Permissions.loginItemEnabled
 
-    private static let types = ["sqlite", "sqlite3", "db"].compactMap { UTType(filenameExtension: $0) }
+    private static let types = DatabaseFileName.extensions.compactMap { UTType(filenameExtension: $0) }
 
     var body: some View {
         Form {
@@ -80,12 +81,15 @@ struct GeneralTab: View {
 
     private func chooseNew() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "clipboard.sqlite"
+        // Without extension: the panel shows and adds ".sqlite" itself.
+        panel.nameFieldStringValue = "clipboard"
+        panel.isExtensionHidden = false
         panel.allowedContentTypes = Self.types
         panel.message = "Choose where to keep the clipboard history"
-        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = DatabaseFileName.normalize(url).path
         if FileManager.default.fileExists(atPath: path) {
-            error = "That file already exists. Use “Open Existing…” to switch to it."
+            error = "\((path as NSString).lastPathComponent) already exists there. Use “Open Existing…” to switch to it."
         } else if model.store == nil {
             move(to: path, copy: false)
         } else {
