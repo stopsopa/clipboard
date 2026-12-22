@@ -52,6 +52,8 @@ enum SettingsTab: Hashable { case general, shortcuts, appearance, transformers, 
                 }
                 Tab("Permissions", systemImage: "lock", value: .permissions) { PermissionsTab(model: model) }
             }
+            // The tab bar sits on the top edge of the tab view: without this gap it touches the title bar.
+            .padding(.top, 12)
             .frame(minWidth: 680, minHeight: 460)
         }
     }
