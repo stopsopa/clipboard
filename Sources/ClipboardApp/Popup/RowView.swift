@@ -157,18 +157,26 @@ final class ItemCell: NSView {
                 x: area.minX, y: area.minY + CGFloat(index) * RowLayout.lineHeight,
                 width: area.width - warningWidth, height: RowLayout.lineHeight)
             (line as NSString).draw(in: frame, withAttributes: [
-                .font: RowLayout.font, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+                .font: RowLayout.font, .foregroundColor: Palette.text, .paragraphStyle: style,
             ])
         }
     }
 }
 
 final class ItemRowView: NSTableRowView {
+    override func drawBackground(in dirtyRect: NSRect) {
+        // Flipped view: the bottom edge has the largest y.
+        Palette.separatorTop.setFill()
+        NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 0.5).fill(using: .sourceOver)
+        Palette.separatorBottom.setFill()
+        NSRect(x: 0, y: bounds.maxY - 0.5, width: bounds.width, height: 0.5).fill(using: .sourceOver)
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: RowLayout.margin, dy: 1.5), xRadius: 6, yRadius: 6)
-        NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+        Palette.selectionFill.setFill()
         path.fill()
-        NSColor.controlAccentColor.setStroke()
+        Palette.selectionFrame.setStroke()
         path.lineWidth = 1.5
         path.stroke()
     }

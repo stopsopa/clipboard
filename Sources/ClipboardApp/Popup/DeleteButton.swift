@@ -68,7 +68,7 @@ final class DeleteButton: NSView {
         let background = NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6)
         switch state {
         case .idle:
-            drawSymbol(.tertiaryLabelColor)
+            drawSymbol(Palette.faintIcon)
         case .hovered:
             NSColor.labelColor.withAlphaComponent(0.14).setFill()
             background.fill()

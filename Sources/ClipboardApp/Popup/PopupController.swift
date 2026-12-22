@@ -12,7 +12,7 @@ import SwiftUI
 
     private let table = HistoryTable()
     private let searchField = NSSearchField()
-    private let searchRow = NSView()
+    private let searchRow = ColorView(Palette.header)
     private var banner = NSView()
     private lazy var panel = makePanel()
     private let preview = PreviewPanel()
@@ -294,7 +294,6 @@ import SwiftUI
         table.style = .plain
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
-        table.gridStyleMask = .solidHorizontalGridLineMask
         table.allowsTypeSelect = false
         table.allowsEmptySelection = true
         table.focusRingType = .none

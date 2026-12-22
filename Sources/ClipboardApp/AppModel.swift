@@ -10,6 +10,7 @@ struct Config: Codable, Equatable {
     var itemLimit = 1000
     var openShortcut = Shortcut(keyCode: kVK_ANSI_Grave, modifiers: .command)
     var searchShortcut = Shortcut(keyCode: kVK_ANSI_F, modifiers: .command)
+    var theme = Theme.system
     var previewLines = 3
     var thumbnailWidth = 400
     var thumbnailHeight = 120

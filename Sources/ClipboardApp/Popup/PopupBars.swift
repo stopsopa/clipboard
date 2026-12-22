@@ -29,6 +29,7 @@ struct IconButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
+                .foregroundStyle(hovered ? AnyShapeStyle(.primary) : AnyShapeStyle(Color(nsColor: Palette.icon)))
                 .frame(width: IconButtonStyle.size, height: IconButtonStyle.size)
                 .background(
                     .primary.opacity(configuration.isPressed ? 0.25 : hovered ? 0.14 : 0),
@@ -95,7 +96,7 @@ struct TopBar: View {
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Behind the buttons: on top of them it would turn a slightly moved click into a drag.
-        .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+        .background(Color(nsColor: Palette.header).contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
 
     private var switches: some View {
@@ -169,11 +170,11 @@ struct FailureBanner: View {
 }
 
 struct BottomBar: View {
-    @ObservedObject var model: AppModel
     /// Written into Info.plist by scripts/build-app.sh: the version in released builds, else "dev".
     private static let version =
         Bundle.main.object(forInfoDictionaryKey: "ClipboardVersionLabel") as? String ?? "dev"
 
+    @ObservedObject var model: AppModel
     @ObservedObject var state: PopupState
     let openSettings: () -> Void
 
@@ -194,8 +195,8 @@ struct BottomBar: View {
             .fixedSize()
             .help("Settings, Quit")
             .accessibilityLabel("Settings and Quit")
-            if let message = model.databaseError ?? state.notice {
             Text(Self.version).foregroundStyle(.secondary).fixedSize()
+            if let message = model.databaseError ?? state.notice {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .lineLimit(1)
@@ -208,5 +209,6 @@ struct BottomBar: View {
         .padding(.leading, 6)
         .padding(.trailing, ResizeGrip.size + 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: Palette.footer))
     }
 }

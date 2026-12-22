@@ -195,6 +195,12 @@ struct AppearanceTab: View {
 
     var body: some View {
         Form {
+            Section {
+                Picker("Theme", selection: $model.config.theme) {
+                    ForEach(Theme.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
             Section("List") {
                 Stepper("Lines of text per item: \(model.config.previewLines)",
                         value: $model.config.previewLines, in: 1...20)

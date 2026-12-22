@@ -31,6 +31,11 @@ final class PopupPanel: NSPanel {
         background.layer?.borderColor = NSColor.gray.withAlphaComponent(0.5).cgColor
         contentView = background
 
+        let backdrop = ColorView(Palette.list)
+        backdrop.frame = background.bounds
+        backdrop.autoresizingMask = [.width, .height]
+        background.addSubview(backdrop)
+
         content.translatesAutoresizingMaskIntoConstraints = false
         background.addSubview(content)
         NSLayoutConstraint.activate([

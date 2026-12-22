@@ -16,6 +16,7 @@ import Combine
     private var subscriptions: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = model.config.theme.appearance
         NSApp.mainMenu = makeMainMenu()
         makeStatusItem()
 
@@ -40,6 +41,7 @@ import Combine
 
     private func configChanged(from old: Config) {
         if old.openShortcut != model.config.openShortcut { setHotKey(active: true) }
+        if old.theme != model.config.theme { NSApp.appearance = model.config.theme.appearance }
         popup.configChanged(from: old)
     }
 
