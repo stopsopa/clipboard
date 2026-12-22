@@ -53,6 +53,17 @@ import Combine
         }
     }
 
+    /// Copied into the app by scripts/build-app.sh. As a template it takes the colour of the menu bar.
+    private static let menuBarIcon: NSImage? = {
+        let image = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "svg")
+            .flatMap(NSImage.init(contentsOf:))
+            ?? NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: nil)
+        image?.size = NSSize(width: 18, height: 18)
+        image?.isTemplate = true
+        image?.accessibilityDescription = "Clipboard"
+        return image
+    }()
+
     private func makeStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         // A fixed name lets macOS and menu bar managers remember where the user put it.
@@ -71,9 +82,11 @@ import Combine
         model.$hasUnseenFailure.combineLatest(model.$databaseError)
             .sink { [weak item] failed, databaseError in
                 let warning = failed || databaseError != nil
-                item?.button?.image = NSImage(
-                    systemSymbolName: warning ? "exclamationmark.triangle" : "list.clipboard",
-                    accessibilityDescription: warning ? "Clipboard, needs attention" : "Clipboard")
+                item?.button?.image = warning
+                    ? NSImage(
+                        systemSymbolName: "exclamationmark.triangle",
+                        accessibilityDescription: "Clipboard, needs attention")
+                    : Self.menuBarIcon
             }
             .store(in: &subscriptions)
     }

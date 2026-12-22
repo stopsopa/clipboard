@@ -59,12 +59,14 @@ rm -rf "${APP}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 cp "${BIN}/ClipboardApp" "${APP}/Contents/MacOS/ClipboardApp"
 cp "${_ROOT}/Resources/Info.plist" "${APP}/Contents/Info.plist"
+cp "${_ROOT}/Resources/AppIcon.icns" "${APP}/Contents/Resources/AppIcon.icns"
+cp "${_ROOT}/Resources/icons/andrsrxn-copy-image.svg" "${APP}/Contents/Resources/MenuBarIcon.svg"
 for KEY in CFBundleShortVersionString CFBundleVersion; do
   /usr/libexec/PlistBuddy -c "Set :${KEY} ${VERSION}" "${APP}/Contents/Info.plist"
 done
-codesign --force --sign "${SIGN_IDENTITY}" "${APP}"
-
 if [[ "${RELEASE}" == "true" ]]; then
   /usr/libexec/PlistBuddy -c "Set :ClipboardVersionLabel v${VERSION}" "${APP}/Contents/Info.plist"
 fi
+codesign --force --sign "${SIGN_IDENTITY}" "${APP}"
+
 echo "Built ${APP} ${VERSION}"
