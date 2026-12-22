@@ -1,0 +1,157 @@
+import AppKit
+import ClipboardCore
+
+/// Row sizes and text, shared by drawing and height calculation.
+struct RowLayout {
+    static let font = NSFont.systemFont(ofSize: 13)
+    static let lineHeight: CGFloat = 17
+    static let padding: CGFloat = 8
+
+    let lines: Int
+    let maxThumbnail: CGSize
+
+    init(config: Config) {
+        lines = max(1, config.previewLines)
+        maxThumbnail = CGSize(width: max(16, config.thumbnailWidth), height: max(16, config.thumbnailHeight))
+    }
+
+    /// The first lines of the text, without empty lines at the start.
+    func previewLines(_ item: ItemSummary) -> [String] {
+        let all = (item.textStart ?? "").split(
+            maxSplits: 400, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var shown = all.drop { $0.allSatisfy(\.isWhitespace) }.prefix(lines).map {
+            $0.prefix(500).replacingOccurrences(of: "\t", with: "    ")
+        }
+        while shown.last?.allSatisfy(\.isWhitespace) == true { shown.removeLast() }
+        return shown.isEmpty ? ["(only whitespace)"] : shown
+    }
+
+    /// Fits the image into the configured limits. Small images are not enlarged.
+    func thumbnailSize(_ item: ItemSummary) -> CGSize {
+        let width = CGFloat(max(1, item.width ?? 1)), height = CGFloat(max(1, item.height ?? 1))
+        let scale = min(1, maxThumbnail.width / width, maxThumbnail.height / height)
+        return CGSize(width: max(1, width * scale), height: max(1, height * scale))
+    }
+
+    func height(_ item: ItemSummary) -> CGFloat {
+        let content = item.isImage
+            ? max(Self.lineHeight, thumbnailSize(item).height)
+            : CGFloat(previewLines(item).count) * Self.lineHeight
+        return content.rounded(.up) + 2 * Self.padding
+    }
+}
+
+/// Loads thumbnails in the background and keeps recent ones in memory.
+@MainActor final class ThumbnailLoader {
+    private let cache = NSCache<NSString, NSImage>()
+    private let queue = DispatchQueue(label: "clipboard.thumbnails", qos: .userInitiated)
+
+    init() { cache.countLimit = 300 }
+
+    func clear() { cache.removeAllObjects() }
+
+    func load(_ item: ItemSummary, size: CGSize, store: ItemStore, done: @escaping (NSImage) -> Void) {
+        let key = "\(item.id)-\(Int(size.width))x\(Int(size.height))"
+        if let image = cache.object(forKey: key as NSString) { return done(image) }
+        let id = item.id
+        queue.async {
+            let image = (try? store.content(id: id)).flatMap { $0 }.flatMap { content in
+                Self.thumbnail(content.data, maxPixels: max(size.width, size.height) * 2)
+            }
+            DispatchQueue.main.async {
+                guard let image else { return }
+                self.cache.setObject(image, forKey: key as NSString)
+                done(image)
+            }
+        }
+    }
+
+    nonisolated private static func thumbnail(_ data: Data, maxPixels: CGFloat) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+              ] as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
+    }
+}
+
+/// Draws one history item. Every line is cut at the edge, so the row height is predictable.
+final class ItemCell: NSView {
+    private var item: ItemSummary?
+    private var layout: RowLayout?
+    private var thumbnail: NSImage?
+
+    override var isFlipped: Bool { true }
+
+    func configure(_ item: ItemSummary, layout: RowLayout, store: ItemStore, loader: ThumbnailLoader) {
+        self.item = item
+        self.layout = layout
+        thumbnail = nil
+        toolTip = item.transformError.map { "Saved without transformation.\n\($0)" }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(item.isImage ? "Image" : layout.previewLines(item).joined(separator: "\n"))
+        if item.isImage {
+            loader.load(item, size: layout.thumbnailSize(item), store: store) { [weak self] image in
+                guard self?.item?.id == item.id else { return }
+                self?.thumbnail = image
+                self?.needsDisplay = true
+            }
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let item, let layout else { return }
+        let warningWidth: CGFloat = item.transformError == nil ? 0 : 22
+        let area = bounds.insetBy(dx: 12, dy: RowLayout.padding)
+
+        if warningWidth > 0, let icon = NSImage(
+            systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Script failed")?
+            .withSymbolConfiguration(.init(paletteColors: [.systemOrange])) {
+            icon.draw(in: NSRect(x: area.maxX - 16, y: bounds.midY - 7, width: 16, height: 14))
+        }
+
+        if item.isImage {
+            let size = layout.thumbnailSize(item)
+            let frame = NSRect(x: area.minX, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+            if let thumbnail {
+                thumbnail.draw(
+                    in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                    hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            } else {
+                NSColor.quaternaryLabelColor.setFill()
+                frame.fill()
+            }
+            return
+        }
+
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        for (index, line) in layout.previewLines(item).enumerated() {
+            let frame = NSRect(
+                x: area.minX, y: area.minY + CGFloat(index) * RowLayout.lineHeight,
+                width: area.width - warningWidth, height: RowLayout.lineHeight)
+            (line as NSString).draw(in: frame, withAttributes: [
+                .font: RowLayout.font, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+            ])
+        }
+    }
+}
+
+final class ItemRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1.5), xRadius: 6, yRadius: 6)
+        NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+        path.fill()
+        NSColor.controlAccentColor.setStroke()
+        path.lineWidth = 1.5
+        path.stroke()
+    }
+
+    override var isSelected: Bool { didSet { needsDisplay = true } }
+    /// Keeps the text colour unchanged in the selected row.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}

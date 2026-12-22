@@ -8,6 +8,8 @@
 # Signing matters: macOS ties the Accessibility and clipboard permissions to the
 # signature, so an ad-hoc signed build loses them after every rebuild. By default the
 # first code signing identity in the keychain is used.
+#
+# The version comes from version.txt, which only release-please changes (see RELEASE.md).
 
 set -e
 
@@ -32,6 +34,12 @@ if [[ "${CONFIG}" != "release" && "${CONFIG}" != "debug" ]]; then
   exit 1
 fi
 
+VERSION="$(cat "${_ROOT}/version.txt")"
+if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+  echo "${0} error: version.txt doesn't contain a version, VERSION=>${VERSION}<" >&2
+  exit 1
+fi
+
 if [[ -z "${SIGN_IDENTITY}" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk '/^ +1\)/ {print $2}')"
 fi
@@ -48,6 +56,9 @@ rm -rf "${APP}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 cp "${BIN}/ClipboardApp" "${APP}/Contents/MacOS/ClipboardApp"
 cp "${_ROOT}/Resources/Info.plist" "${APP}/Contents/Info.plist"
+for KEY in CFBundleShortVersionString CFBundleVersion; do
+  /usr/libexec/PlistBuddy -c "Set :${KEY} ${VERSION}" "${APP}/Contents/Info.plist"
+done
 codesign --force --sign "${SIGN_IDENTITY}" "${APP}"
 
-echo "Built ${APP}"
+echo "Built ${APP} ${VERSION}"

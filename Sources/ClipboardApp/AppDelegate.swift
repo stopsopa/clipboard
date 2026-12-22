@@ -1,0 +1,102 @@
+import AppKit
+import ClipboardCore
+import Combine
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let model = AppModel()
+    private lazy var monitor = PasteboardMonitor(model: model)
+    private lazy var popup = PopupController(model: model) { [weak self] tab in
+        self?.settings.show(tab)
+    }
+    private lazy var settings = SettingsWindow(model: model) { [weak self] recording in
+        self?.setHotKey(active: !recording)
+    }
+    private lazy var hotKey = HotKey { [weak self] in self?.popup.toggle() }
+    private var statusItem: NSStatusItem?
+    private var subscriptions: Set<AnyCancellable> = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = makeMainMenu()
+        makeStatusItem()
+
+        model.onHistoryChange = { [weak self] in self?.popup.historyChanged() }
+        model.onConfigChange = { [weak self] old in self?.configChanged(from: old) }
+        model.openDatabase()
+        setHotKey(active: true)
+        monitor.start()
+
+        if model.databaseError != nil {
+            settings.show(.general)
+        } else if !Permissions.clipboardAllowed || !Permissions.accessibilityAllowed {
+            settings.show(.permissions)
+        }
+    }
+
+    /// Opening the app again (Finder, Spotlight) shows Settings, as there is no Dock icon.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        settings.show(.general)
+        return false
+    }
+
+    private func configChanged(from old: Config) {
+        if old.openShortcut != model.config.openShortcut { setHotKey(active: true) }
+        popup.configChanged(from: old)
+    }
+
+    private func setHotKey(active: Bool) {
+        if active {
+            model.shortcutWarning = hotKey.register(model.config.openShortcut)
+        } else {
+            hotKey.unregister()
+        }
+    }
+
+    private func makeStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Show Clipboard", action: #selector(showPopup), keyEquivalent: "")
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        for entry in menu.items where entry.action != #selector(NSApplication.terminate) {
+            entry.target = self
+        }
+        item.menu = menu
+        statusItem = item
+
+        model.$hasUnseenFailure.combineLatest(model.$databaseError)
+            .sink { [weak item] failed, databaseError in
+                let warning = failed || databaseError != nil
+                item?.button?.image = NSImage(
+                    systemSymbolName: warning ? "exclamationmark.triangle" : "list.clipboard",
+                    accessibilityDescription: warning ? "Clipboard, needs attention" : "Clipboard")
+            }
+            .store(in: &subscriptions)
+    }
+
+    @objc private func showPopup() { popup.show() }
+
+    @objc private func showSettings() {
+        settings.show(model.hasUnseenFailure ? .transformers : .general)
+    }
+
+    /// Never visible, but ⌘C, ⌘V and similar keys in text fields need these entries.
+    private func makeMainMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll), keyEquivalent: "a")
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        let main = NSMenu()
+        for submenu in [NSMenu(title: "App"), edit, window] {
+            let entry = NSMenuItem()
+            entry.submenu = submenu
+            main.addItem(entry)
+        }
+        return main
+    }
+}

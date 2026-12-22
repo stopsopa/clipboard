@@ -1,0 +1,253 @@
+import ServiceManagement
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct GeneralTab: View {
+    @ObservedObject var model: AppModel
+    @State private var error: String?
+    @State private var newPath: String?
+    @State private var limit = 1000
+    @State private var launchAtLogin = Permissions.loginItemEnabled
+
+    private static let types = ["sqlite", "sqlite3", "db"].compactMap { UTType(filenameExtension: $0) }
+
+    var body: some View {
+        Form {
+            Section("Database") {
+                LabeledContent("File") {
+                    Text(model.config.databasePath).textSelection(.enabled).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Size", value: size)
+                HStack {
+                    Button("New File…", action: chooseNew)
+                    Button("Open Existing…", action: chooseExisting)
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(
+                            [URL(fileURLWithPath: model.config.databasePath)])
+                    }
+                    if model.databaseError != nil {
+                        Button("Try Again") { model.openDatabase() }
+                    }
+                }
+                if let message = error ?? model.databaseError {
+                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                }
+            }
+            Section("History") {
+                TextField("Maximum number of items", value: $limit, format: .number)
+                    .onSubmit(saveLimit)
+                HStack {
+                    Text("0 means unlimited. The least recently used items are removed first.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Apply", action: saveLimit).disabled(limit == model.config.itemLimit)
+                }
+            }
+            Section {
+                Toggle("Launch at login", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, on in setLaunchAtLogin(on) }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            limit = model.config.itemLimit
+            launchAtLogin = Permissions.loginItemEnabled
+        }
+        .confirmationDialog(
+            "Copy the current history to the new file?",
+            isPresented: Binding(get: { newPath != nil }, set: { if !$0 { newPath = nil } }),
+            presenting: newPath
+        ) { path in
+            Button("Copy History") { move(to: path, copy: true) }
+            Button("Start Empty") { move(to: path, copy: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("The current file is kept either way.") }
+    }
+
+    private var size: String {
+        let path = model.config.databasePath
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
+        let count = (try? model.store?.count()) ?? 0
+        return "\(count) items, " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// Applied on demand rather than while typing: "1" on the way to "1500" would delete history.
+    private func saveLimit() {
+        limit = max(0, limit)
+        model.config.itemLimit = limit
+        model.applyLimit()
+    }
+
+    private func chooseNew() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "clipboard.sqlite"
+        panel.allowedContentTypes = Self.types
+        panel.message = "Choose where to keep the clipboard history"
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        if FileManager.default.fileExists(atPath: path) {
+            error = "That file already exists. Use “Open Existing…” to switch to it."
+        } else if model.store == nil {
+            move(to: path, copy: false)
+        } else {
+            newPath = path
+        }
+    }
+
+    private func chooseExisting() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.types
+        if panel.runModal() == .OK, let path = panel.url?.path { move(to: path, copy: false) }
+    }
+
+    private func move(to path: String, copy: Bool) {
+        do {
+            try model.switchDatabase(to: path, copyHistory: copy)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func setLaunchAtLogin(_ on: Bool) {
+        guard on != Permissions.loginItemEnabled else { return }
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        launchAtLogin = Permissions.loginItemEnabled
+    }
+}
+
+struct ShortcutsTab: View {
+    @ObservedObject var model: AppModel
+    let onRecording: (Bool) -> Void
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Open clipboard") {
+                    ShortcutRecorder(shortcut: $model.config.openShortcut, onRecording: onRecording)
+                }
+                LabeledContent("Search in the clipboard window") {
+                    ShortcutRecorder(shortcut: $model.config.searchShortcut, onRecording: onRecording)
+                }
+            }
+            if let warning = model.shortcutWarning {
+                Section {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Button("Open Keyboard Settings", action: Permissions.openKeyboardSettings)
+                }
+            }
+            Section("In the clipboard window") {
+                LabeledContent("Paste", value: "↩ or click")
+                LabeledContent("Preview", value: "Space")
+                LabeledContent("Close", value: "⎋")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct ShortcutRecorder: View {
+    @Binding var shortcut: Shortcut
+    let onRecording: (Bool) -> Void
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button(monitor == nil ? shortcut.label : "Press keys… (⎋ cancels)") {
+            if monitor == nil { start() } else { stop() }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        onRecording(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let pressed = Shortcut(event: event)
+            if pressed.isUsable {
+                shortcut = pressed
+                stop()
+            } else if event.keyCode == 53 {
+                stop()
+            } else {
+                NSSound.beep()
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+        onRecording(false)
+    }
+}
+
+struct AppearanceTab: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("List") {
+                Stepper("Lines of text per item: \(model.config.previewLines)",
+                        value: $model.config.previewLines, in: 1...20)
+            }
+            Section("Image thumbnails") {
+                Stepper("Maximum width: \(model.config.thumbnailWidth)",
+                        value: $model.config.thumbnailWidth, in: 40...1200, step: 20)
+                Stepper("Maximum height: \(model.config.thumbnailHeight)",
+                        value: $model.config.thumbnailHeight, in: 20...800, step: 20)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct PermissionsTab: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        // System Settings sends no notification, so the status is simply read every second.
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Form {
+                Section("Required") {
+                    row("Paste from Other Apps", Permissions.clipboardAllowed,
+                        "Records what you copy without asking every time. Choose “Allow”.",
+                        Permissions.openClipboardSettings)
+                    row("Accessibility", Permissions.accessibilityAllowed,
+                        "Pastes the chosen item into the app you are using. Without it, items are only copied.",
+                        Permissions.openAccessibilitySettings)
+                    row("Database file", model.databaseError == nil && fileWritable,
+                        model.databaseError ?? "Needed when the file is in Documents, Desktop or a similar folder.",
+                        Permissions.openFilesSettings)
+                }
+                Section("Optional") {
+                    row("Launch at login", Permissions.loginItemEnabled,
+                        "Turn it on in General, or allow it in System Settings.",
+                        SMAppService.openSystemSettingsLoginItems)
+                }
+            }
+            .formStyle(.grouped)
+        }
+    }
+
+    private var fileWritable: Bool {
+        FileManager.default.isWritableFile(atPath: model.config.databasePath)
+    }
+
+    private func row(_ title: String, _ ok: Bool, _ text: String, _ open: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(ok ? .green : .orange)
+                .accessibilityLabel(ok ? "Enabled" : "Not enabled")
+            VStack(alignment: .leading) {
+                Text(title)
+                Text(text).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Open Settings", action: open)
+        }
+    }
+}

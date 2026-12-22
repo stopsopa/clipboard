@@ -1,0 +1,350 @@
+import AppKit
+import Carbon.HIToolbox
+import ClipboardCore
+import Combine
+import SwiftUI
+
+/// The history window: list, keyboard handling and the paste sequence.
+@MainActor final class PopupController: NSObject {
+    private let model: AppModel
+    private let state = PopupState()
+    private let openSettings: (SettingsTab) -> Void
+
+    private let table = NSTableView()
+    private let searchField = NSSearchField()
+    private let searchRow = NSView()
+    private var banner = NSView()
+    private lazy var panel = makePanel()
+    private let preview = PreviewPanel()
+    private let thumbnails = ThumbnailLoader()
+
+    private var items: [ItemSummary] = []
+    private var layout: RowLayout
+    private var outsideClicks: Any?
+    private var subscription: AnyCancellable?
+    /// Changes when the window closes, so a script that finishes later pastes nothing.
+    private var session = 0
+
+    init(model: AppModel, openSettings: @escaping (SettingsTab) -> Void) {
+        self.model = model
+        self.openSettings = openSettings
+        layout = RowLayout(config: model.config)
+        super.init()
+        subscription = state.$failure.sink { [weak self] in self?.banner.isHidden = $0 == nil }
+    }
+
+    // MARK: Showing and closing
+
+    func toggle() {
+        if panel.isVisible && panel.isKeyWindow { close() } else { show() }
+    }
+
+    func show() {
+        // A pinned window that is already open only needs the keyboard back.
+        if !panel.isVisible {
+            state.failure = nil
+            state.notice = nil
+            place()
+            reload(selectFirst: true)
+        }
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(table)
+        if outsideClicks == nil {
+            outsideClicks = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.closeUnlessPinned() }
+            }
+        }
+    }
+
+    func close() {
+        session += 1
+        state.busy = false
+        preview.close()
+        panel.orderOut(nil)
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+        outsideClicks = nil
+        setSearching(false)
+    }
+
+    private func closeUnlessPinned() {
+        if !state.pinned && panel.isVisible { close() }
+    }
+
+    /// Top left corner at the mouse, moved as needed to fit on that screen.
+    private func place() {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        guard let area = screen?.visibleFrame else { return }
+        let width = min(model.config.popupWidth, area.width)
+        let height = min(model.config.popupHeight, area.height)
+        let x = min(max(mouse.x, area.minX), area.maxX - width)
+        let y = min(max(mouse.y - height, area.minY), area.maxY - height)
+        panel.setFrame(CGRect(x: x, y: y, width: width, height: height), display: true)
+    }
+
+    // MARK: List
+
+    func historyChanged() {
+        if panel.isVisible { reload(selectFirst: table.selectedRow <= 0) }
+    }
+
+    func configChanged(from old: Config) {
+        let new = model.config
+        layout = RowLayout(config: new)
+        if old.thumbnailWidth != new.thumbnailWidth || old.thumbnailHeight != new.thumbnailHeight {
+            thumbnails.clear()
+        }
+        let affectsList = old.sort != new.sort || old.sortReversed != new.sortReversed
+            || old.previewLines != new.previewLines || old.thumbnailWidth != new.thumbnailWidth
+            || old.thumbnailHeight != new.thumbnailHeight
+        if affectsList && panel.isVisible { reload(selectFirst: true) }
+    }
+
+    private func reload(selectFirst: Bool) {
+        let selected = selectedItem?.id
+        do {
+            items = try model.store?.list(
+                sort: model.config.sort, reversed: model.config.sortReversed,
+                search: state.searching ? searchField.stringValue : "") ?? []
+        } catch {
+            items = []
+            state.notice = error.localizedDescription
+        }
+        state.count = items.count
+        table.reloadData()
+        let row = selectFirst ? 0 : items.firstIndex { $0.id == selected } ?? 0
+        select(row)
+    }
+
+    private var selectedItem: ItemSummary? {
+        items.indices.contains(table.selectedRow) ? items[table.selectedRow] : nil
+    }
+
+    private func select(_ row: Int) {
+        guard !items.isEmpty else {
+            state.selectedMime = nil
+            preview.close()
+            return
+        }
+        let row = min(max(row, 0), items.count - 1)
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+
+    @objc private func clicked() {
+        if items.indices.contains(table.clickedRow) { paste(items[table.clickedRow].id) }
+    }
+
+    // MARK: Keyboard
+
+    private var typingInSearch: Bool { searchField.currentEditor() != nil }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        // Let an input method finish composing a character first.
+        if (searchField.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
+        if Shortcut(event: event) == model.config.searchShortcut {
+            setSearching(!state.searching)
+            return true
+        }
+        guard event.modifierFlags.intersection(Shortcut.relevant).isEmpty else { return false }
+
+        switch Int(event.keyCode) {
+        case kVK_Escape:
+            if preview.isVisible { preview.close() } else { close() }
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if !event.isARepeat, let item = selectedItem { paste(item.id) }
+        case kVK_DownArrow:
+            if typingInSearch { panel.makeFirstResponder(table) }
+            select(table.selectedRow + 1)
+        case kVK_UpArrow:
+            if state.searching && table.selectedRow <= 0 {
+                panel.makeFirstResponder(searchField)
+            } else {
+                select(table.selectedRow - 1)
+            }
+        case kVK_Space where !typingInSearch:
+            if preview.isVisible { preview.close() } else { showPreview() }
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func showPreview() {
+        guard let item = selectedItem, let screen = panel.screen,
+              let content = try? model.store?.content(id: item.id) else { return }
+        preview.show(content, on: screen)
+    }
+
+    private func setSearching(_ on: Bool) {
+        guard state.searching != on else { return }
+        let hadQuery = !searchField.stringValue.isEmpty
+        state.searching = on
+        searchRow.isHidden = !on
+        searchField.stringValue = ""
+        panel.makeFirstResponder(on ? searchField : table)
+        if hadQuery && panel.isVisible { reload(selectFirst: true) }
+    }
+
+    // MARK: Pasting
+
+    private func paste(_ id: Int64, transform: Bool = true) {
+        guard !state.busy, let store = model.store else { return }
+        state.failure = nil
+        state.notice = nil
+        state.busy = true
+        let pipeline = transform ? model.pipeline : TransformPipeline(transformers: [])
+        let source = items.first { $0.id == id }?.sourceApp
+        let session = session
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result {
+                guard let content = try store.content(id: id) else { throw CocoaError(.fileNoSuchFile) }
+                return Paster.representations(
+                    of: try pipeline.run(content, phase: .paste, sourceApp: source))
+            }
+            DispatchQueue.main.async {
+                guard session == self.session else { return }
+                self.state.busy = false
+                switch result {
+                case .success(let representations):
+                    self.finishPaste(representations, id: id, store: store)
+                case .failure(let failure as TransformFailure):
+                    self.model.record(failure, unseen: false)
+                    self.state.failure = .init(error: failure, itemID: id)
+                case .failure(let error):
+                    self.state.notice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func finishPaste(
+        _ representations: [(NSPasteboard.PasteboardType, Data)], id: Int64, store: ItemStore
+    ) {
+        Paster.write(representations)
+        do { try store.markPasted(id: id) } catch { state.notice = error.localizedDescription }
+
+        guard Permissions.accessibilityAllowed else {
+            state.notice = "Copied. To paste automatically, allow Accessibility in Settings."
+            historyChanged()
+            return
+        }
+        if state.pinned {
+            preview.close()
+            // Reordering without makeKey hands the keyboard back to the other app.
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+            historyChanged()
+        } else {
+            close()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { Paster.pressPaste() }
+    }
+
+    // MARK: Building the window
+
+    private func makePanel() -> PopupPanel {
+        table.addTableColumn(NSTableColumn(identifier: .init("item")))
+        table.headerView = nil
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.intercellSpacing = .zero
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.allowsTypeSelect = false
+        table.allowsEmptySelection = true
+        table.focusRingType = .none
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.action = #selector(clicked)
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+
+        searchField.placeholderString = "Search text"
+        searchField.delegate = self
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchRow.addSubview(searchField)
+        searchRow.isHidden = true
+        NSLayoutConstraint.activate([
+            searchField.leadingAnchor.constraint(equalTo: searchRow.leadingAnchor, constant: 10),
+            searchField.trailingAnchor.constraint(equalTo: searchRow.trailingAnchor, constant: -10),
+            searchField.centerYAnchor.constraint(equalTo: searchRow.centerYAnchor),
+        ])
+
+        let top = host(TopBar(
+            model: model, state: state, close: { [weak self] in self?.close() },
+            toggleSearch: { [weak self] in
+                guard let self else { return }
+                setSearching(!state.searching)
+            }))
+        banner = host(FailureBanner(
+            state: state, pasteOriginal: { [weak self] in self?.paste($0, transform: false) },
+            details: { [weak self] in self?.openSettings(.transformers) }))
+        banner.isHidden = true
+        let bottom = host(BottomBar(
+            model: model, state: state, openSettings: { [weak self] in self?.openSettings(.general) }))
+
+        let stack = NSStackView(views: [top, searchRow, banner, scroll, bottom])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.distribution = .fill
+        for (view, height) in [(top, 38.0), (searchRow, 34), (banner, 92), (bottom, 26)] {
+            view.heightAnchor.constraint(equalToConstant: height).isActive = true
+        }
+        for view in stack.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        let panel = PopupPanel(content: stack, resizable: true)
+        panel.minSize = NSSize(width: 360, height: 240)
+        panel.delegate = self
+        panel.onKey = { [weak self] in self?.handleKey($0) ?? false }
+        return panel
+    }
+
+    private func host(_ view: some View) -> NSView {
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        return host
+    }
+}
+
+extension PopupController: NSTableViewDataSource, NSTableViewDelegate {
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { layout.height(items[row]) }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ItemRowView() }
+
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        guard let store = model.store else { return nil }
+        let identifier = NSUserInterfaceItemIdentifier("cell")
+        let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? ItemCell ?? ItemCell()
+        cell.identifier = identifier
+        cell.configure(items[row], layout: layout, store: store, loader: thumbnails)
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        state.selectedMime = selectedItem?.mime
+        if preview.isVisible { showPreview() }
+    }
+}
+
+extension PopupController: NSSearchFieldDelegate {
+    func controlTextDidChange(_ notification: Notification) { reload(selectFirst: true) }
+}
+
+extension PopupController: NSWindowDelegate {
+    func windowDidResignKey(_ notification: Notification) { closeUnlessPinned() }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        model.config.popupWidth = panel.frame.width
+        model.config.popupHeight = panel.frame.height
+    }
+}

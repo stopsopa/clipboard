@@ -1,0 +1,163 @@
+import ClipboardCore
+import SwiftUI
+
+/// Popup state that the SwiftUI bars show.
+@MainActor final class PopupState: ObservableObject {
+    struct Failure {
+        let error: TransformFailure
+        let itemID: Int64
+    }
+
+    @Published var pinned = false
+    @Published var searching = false
+    @Published var busy = false
+    @Published var count = 0
+    @Published var selectedMime: String?
+    @Published var failure: Failure?
+    @Published var notice: String?
+}
+
+struct TopBar: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PopupState
+    let close: () -> Void
+    let toggleSearch: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: close) { Image(systemName: "xmark.circle.fill") }
+                .help("Close")
+                .accessibilityLabel("Close")
+            Button { state.pinned.toggle() } label: {
+                Image(systemName: state.pinned ? "pin.fill" : "pin")
+                    .foregroundStyle(state.pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            }
+            .help(state.pinned ? "Unpin" : "Keep this window open")
+            .accessibilityLabel(state.pinned ? "Unpin" : "Pin")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach($model.config.transformers) { $transformer in
+                        TransformerSwitch(
+                            transformer: $transformer,
+                            applies: state.selectedMime.map(transformer.accepts) ?? true,
+                            failed: state.failure?.error.transformerID == transformer.id)
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity)
+
+            if state.busy { ProgressView().controlSize(.small) }
+
+            Menu {
+                Picker("Sort Order", selection: $model.config.sort) {
+                    ForEach(SortOrder.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Toggle("Reverse Order", isOn: $model.config.sortReversed)
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Sort: \(model.config.sort.label)")
+            .accessibilityLabel("Sort order")
+
+            Button(action: toggleSearch) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(state.searching ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            }
+            .help("Search (\(model.config.searchShortcut.label))")
+            .accessibilityLabel("Search")
+        }
+        .buttonStyle(.plain)
+        .menuStyle(.button)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(WindowDragGesture())
+    }
+}
+
+private struct TransformerSwitch: View {
+    @Binding var transformer: Transformer
+    let applies: Bool
+    let failed: Bool
+
+    var body: some View {
+        Toggle(isOn: $transformer.enabled) {
+            HStack(spacing: 4) {
+                if failed {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                }
+                Text(transformer.label.isEmpty ? "Untitled" : transformer.label).lineLimit(1)
+            }
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .opacity(applies ? 1 : 0.45)
+        .help(help)
+    }
+
+    private var help: String {
+        let phase = transformer.phase == .paste ? "Runs when pasting from this window" : "Runs when copying"
+        return applies ? phase : phase + ". Doesn't apply to the selected item's type."
+    }
+}
+
+struct FailureBanner: View {
+    @ObservedObject var state: PopupState
+    let pasteOriginal: (Int64) -> Void
+    let details: () -> Void
+
+    var body: some View {
+        if let failure = state.failure {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("\(failure.error.label): \(failure.error.reason)", systemImage: "xmark.octagon.fill")
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Paste original") { pasteOriginal(failure.itemID) }
+                    Button("Details", action: details)
+                    Button("Dismiss") { state.failure = nil }
+                }
+                Text(failure.error.stderr.isEmpty ? "Nothing was pasted." : failure.error.stderr)
+                    .font(.system(size: 11, design: .monospaced))
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .controlSize(.small)
+            .padding(10)
+            .background(.red.opacity(0.22))
+        }
+    }
+}
+
+struct BottomBar: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var state: PopupState
+    let openSettings: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(action: openSettings) { Image(systemName: "gearshape.fill") }
+                .buttonStyle(.plain)
+                .help("Settings")
+                .accessibilityLabel("Settings")
+            if let message = model.databaseError ?? state.notice {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .help(message)
+            }
+            Spacer()
+            Text(state.count == 1 ? "1 item" : "\(state.count) items").foregroundStyle(.secondary)
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

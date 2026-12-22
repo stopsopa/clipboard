@@ -1,0 +1,25 @@
+# Checks of every push to a branch other than main and of every pull request: tests + build of the app.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - main
+      - "release-please--**"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: tests
+        run: swift test
+
+      - name: build the app
+        run: /bin/bash scripts/build-app.sh
