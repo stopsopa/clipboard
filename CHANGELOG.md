@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/stopsopa/clipboard/compare/v0.6.0...v0.7.0) (2026-12-22)
+
+
+### Features
+
+* **popup:** add a menu next to the sort order to show all items, text only or without text ([4287a2a](https://github.com/stopsopa/clipboard/commit/4287a2aaba0cfe79fce3b8cf1981e1bafa1fb4fa))
+* **settings:** make the settings window as tall as the content of the selected tab ([e318385](https://github.com/stopsopa/clipboard/commit/e31838529da3cc9ecc025b17dd6a8d2d61b1d67a))
+
 ## [0.6.0](https://github.com/stopsopa/clipboard/compare/v0.5.0...v0.6.0) (2026-12-22)
 
 
