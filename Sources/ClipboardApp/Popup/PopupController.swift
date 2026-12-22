@@ -306,7 +306,7 @@ import SwiftUI
         table.doubleAction = #selector(doubleClicked)
         table.onMouseDown = { [weak self] in self?.idShownBeforeClick = self?.preview.itemID }
 
-        let scroll = NSScrollView()
+        let scroll = OverlayScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
@@ -407,6 +407,16 @@ extension PopupController: NSWindowDelegate {
     private func saveSize() {
         model.config.popupWidth = panel.frame.width
         model.config.popupHeight = panel.frame.height
+    }
+}
+
+/// Scroll bar over the content: with its own column the right margin of the rows would be
+/// wider than the left one. Overridden, because AppKit resets the property to the style from
+/// System Settings when the view enters a window.
+private final class OverlayScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
     }
 }
 

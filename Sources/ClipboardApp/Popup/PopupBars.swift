@@ -17,6 +17,29 @@ import SwiftUI
     @Published var notice: String?
 }
 
+/// Icon button with a large click area that lights up under the mouse.
+struct IconButtonStyle: ButtonStyle {
+    static let size: CGFloat = 28
+
+    func makeBody(configuration: Configuration) -> some View { IconButton(configuration: configuration) }
+
+    private struct IconButton: View {
+        let configuration: Configuration
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .frame(width: IconButtonStyle.size, height: IconButtonStyle.size)
+                .background(
+                    .primary.opacity(configuration.isPressed ? 0.25 : hovered ? 0.14 : 0),
+                    in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+                .onHover { hovered = $0 }
+                .pointerStyle(.link)
+        }
+    }
+}
+
 struct TopBar: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PopupState
@@ -24,7 +47,7 @@ struct TopBar: View {
     let toggleSearch: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 2) {
             Button(action: close) { Image(systemName: "xmark.circle.fill") }
                 .help("Close")
                 .accessibilityLabel("Close")
@@ -35,18 +58,13 @@ struct TopBar: View {
             .help(state.pinned ? "Unpin" : "Keep this window open")
             .accessibilityLabel(state.pinned ? "Unpin" : "Pin")
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach($model.config.transformers) { $transformer in
-                        TransformerSwitch(
-                            transformer: $transformer,
-                            applies: state.selectedMime.map(transformer.accepts) ?? true,
-                            failed: state.failure?.error.transformerID == transformer.id)
-                    }
-                }
-                .frame(maxHeight: .infinity)
+            // Scrolls only when needed, because a scroll view can't be used to drag the window.
+            ViewThatFits(in: .horizontal) {
+                switches
+                ScrollView(.horizontal, showsIndicators: false) { switches }
             }
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
 
             if state.busy { ProgressView().controlSize(.small) }
 
@@ -72,12 +90,24 @@ struct TopBar: View {
             .help("Search (\(model.config.searchShortcut.label))")
             .accessibilityLabel("Search")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IconButtonStyle())
         .menuStyle(.button)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
+        // Behind the buttons: on top of them it would turn a slightly moved click into a drag.
+        .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+    }
+
+    private var switches: some View {
+        HStack(spacing: 14) {
+            ForEach($model.config.transformers) { $transformer in
+                TransformerSwitch(
+                    transformer: $transformer,
+                    applies: state.selectedMime.map(transformer.accepts) ?? true,
+                    failed: state.failure?.error.transformerID == transformer.id)
+            }
+        }
+        .fixedSize()
     }
 }
 
@@ -97,6 +127,7 @@ private struct TransformerSwitch: View {
         }
         .toggleStyle(.switch)
         .controlSize(.mini)
+        .pointerStyle(.link)
         .opacity(applies ? 1 : 0.45)
         .help(help)
     }
@@ -124,6 +155,7 @@ struct FailureBanner: View {
                     Button("Details", action: details)
                     Button("Dismiss") { state.failure = nil }
                 }
+                .pointerStyle(.link)
                 Text(failure.error.stderr.isEmpty ? "Nothing was pasted." : failure.error.stderr)
                     .font(.system(size: 11, design: .monospaced))
                     .lineLimit(3)
@@ -152,11 +184,10 @@ struct BottomBar: View {
                 Image(systemName: "gearshape.fill").font(.system(size: 14))
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            // Same style and padding as the close button above, so both share one vertical axis.
+            .buttonStyle(IconButtonStyle())
             .menuIndicator(.hidden)
             .fixedSize()
-            // Same width as the close button above, so both icons share one vertical axis.
-            .frame(width: 16)
             .help("Settings, Quit")
             .accessibilityLabel("Settings and Quit")
             if let message = model.databaseError ?? state.notice {
@@ -169,7 +200,7 @@ struct BottomBar: View {
             Text(state.count == 1 ? "1 item" : "\(state.count) items").foregroundStyle(.secondary)
         }
         .font(.system(size: 11))
-        .padding(.leading, 12)
+        .padding(.leading, 6)
         .padding(.trailing, ResizeGrip.size + 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

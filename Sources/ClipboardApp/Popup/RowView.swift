@@ -127,7 +127,7 @@ final class ItemCell: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let item, let layout = rowLayout else { return }
         let warningWidth: CGFloat = item.transformError == nil ? 0 : 22
-        var area = bounds.insetBy(dx: 12, dy: RowLayout.padding)
+        var area = bounds.insetBy(dx: RowLayout.margin + 8, dy: RowLayout.padding)
         area.size.width -= DeleteButton.idleWidth + 4
 
         if warningWidth > 0, let icon = NSImage(
@@ -165,7 +165,7 @@ final class ItemCell: NSView {
 
 final class ItemRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1.5), xRadius: 6, yRadius: 6)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: RowLayout.margin, dy: 1.5), xRadius: 6, yRadius: 6)
         NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
         path.fill()
         NSColor.controlAccentColor.setStroke()
