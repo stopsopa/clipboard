@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/stopsopa/clipboard/compare/v0.7.0...v0.8.0) (2026-12-23)
+
+
+### Features
+
+* **preview:** add a resize grip to the bottom right corner of the preview window ([5e69e96](https://github.com/stopsopa/clipboard/commit/5e69e96396eef59a669d02b4eded19cdf92e5216))
+* **preview:** make the preview window movable and pinnable ([247a5c2](https://github.com/stopsopa/clipboard/commit/247a5c23af648869afee76c6e692e662ccb38bb3))
+
 ## [0.7.0](https://github.com/stopsopa/clipboard/compare/v0.6.0...v0.7.0) (2026-12-22)
 
 
