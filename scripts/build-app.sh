@@ -62,6 +62,7 @@ cp "${BIN}/ClipboardApp" "${APP}/Contents/MacOS/ClipboardApp"
 cp "${_ROOT}/Resources/Info.plist" "${APP}/Contents/Info.plist"
 cp "${_ROOT}/Resources/AppIcon.icns" "${APP}/Contents/Resources/AppIcon.icns"
 cp "${_ROOT}/Resources/icons/andrsrxn-copy-image.svg" "${APP}/Contents/Resources/MenuBarIcon.svg"
+cp "${_ROOT}/Resources/icons/bxl-github.svg" "${APP}/Contents/Resources/GithubIcon.svg"
 for KEY in CFBundleShortVersionString CFBundleVersion; do
   /usr/libexec/PlistBuddy -c "Set :${KEY} ${VERSION}" "${APP}/Contents/Info.plist"
 done

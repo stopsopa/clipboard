@@ -30,6 +30,8 @@ enum Palette {
     static let footer = color(light: .clear, dark: rgb(61, 61, 61))
     static let text = color(light: .labelColor, dark: rgb(239, 239, 239))
     static let icon = color(light: .labelColor, dark: rgb(176, 176, 176))
+    /// The link to the homepage in the footer.
+    static let githubIcon = color(light: rgb(64, 64, 64), dark: .white)
     /// The "x" of a row while the mouse is elsewhere.
     static let faintIcon = color(light: .black.withAlphaComponent(0.35), dark: rgb(125, 125, 125))
     /// Two thin lines, dark above light, make rows look slightly raised in the dark theme.

@@ -192,6 +192,19 @@ struct BottomBar: View {
     private static let version =
         Bundle.main.object(forInfoDictionaryKey: "ClipboardVersionLabel") as? String ?? "dev"
 
+    private static let homepage = URL(string: "https://github.com/stopsopa/clipboard")!
+    /// Copied into the app by scripts/build-app.sh. As a template it takes the colour given to it.
+    /// A build without the file (swift run) shows a dashed square instead.
+    private static let githubIcon: NSImage = {
+        let image = Bundle.main.url(forResource: "GithubIcon", withExtension: "svg")
+            .flatMap(NSImage.init(contentsOf:))
+            ?? NSImage(systemSymbolName: "questionmark.square.dashed", accessibilityDescription: nil)
+            ?? NSImage()
+        image.size = NSSize(width: 14, height: 14)
+        image.isTemplate = true
+        return image
+    }()
+
     @ObservedObject var model: AppModel
     @ObservedObject var state: PopupState
     let openSettings: () -> Void
@@ -208,6 +221,19 @@ struct BottomBar: View {
             .fixedSize()
             .help("Settings")
             .accessibilityLabel("Settings")
+            Button { NSWorkspace.shared.open(Self.homepage) } label: {
+                HStack(spacing: 4) {
+                    Image(nsImage: Self.githubIcon)
+                    Text("GitHub")
+                }
+                .foregroundStyle(Color(nsColor: Palette.githubIcon))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .fixedSize()
+            .help("Open the homepage: \(Self.homepage.absoluteString)")
+            .accessibilityLabel("GitHub homepage")
             Text(Self.version).foregroundStyle(.secondary).fixedSize()
             if let message = model.databaseError ?? model.settingsError ?? state.notice {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
