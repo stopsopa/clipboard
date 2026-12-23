@@ -25,8 +25,31 @@ final class ResizeGrip: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    private static let cursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
+
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .frameResize(position: .bottomRight, directions: .all))
+        addCursorRect(bounds, cursor: Self.cursor)
+    }
+
+    // Cursor rects work only in the key window. The preview never takes the keyboard, so
+    // there the cursor is set by a tracking area, which also works in a window without it.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { Self.cursor.set() }
+
+    override func mouseEntered(with event: NSEvent) { Self.cursor.set() }
+
+    override func mouseMoved(with event: NSEvent) { Self.cursor.set() }
+
+    override func mouseExited(with event: NSEvent) {
+        // Not while resizing, when the mouse runs ahead of the corner.
+        if start == nil { NSCursor.arrow.set() }
     }
 
     override func draw(_ dirtyRect: NSRect) {
