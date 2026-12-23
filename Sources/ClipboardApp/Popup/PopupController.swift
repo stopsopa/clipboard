@@ -16,7 +16,11 @@ import SwiftUI
     private let searchRow = ColorView(Palette.header)
     private var banner = NSView()
     private lazy var panel = makePanel()
-    private let preview = PreviewPanel()
+    /// The preview that follows the selection. A pinned one moves to `pinnedPreviews`.
+    private var preview = PreviewPanel()
+    /// Previews the user pinned. They stay on the screen, also after this window has closed,
+    /// until their own button closes them.
+    private var pinnedPreviews: [PreviewPanel] = []
     private let thumbnails = ThumbnailLoader()
 
     /// The rows: top-level items, each followed by its versions when it is in `expanded`.
@@ -49,8 +53,28 @@ import SwiftUI
         super.init()
         subscription = state.$failure.sink { [weak self] in self?.banner.isHidden = $0 == nil }
         pasteMenu.onChoose = { [weak self] in self?.choosePasteMode($0) }
-        preview.showsMarkdown = model.config.previewMarkdown
+        connect(preview, markdown: model.config.previewMarkdown)
+    }
+
+    private func connect(_ preview: PreviewPanel, markdown: Bool) {
+        preview.showsMarkdown = markdown
         preview.onTabChange = { [weak self] in self?.model.config.previewMarkdown = $0 }
+        preview.onPin = { [weak self, weak preview] in
+            if let preview { self?.keepPinned(preview) }
+        }
+    }
+
+    /// Lets go of a pinned preview and prepares a new window for the next one.
+    private func keepPinned(_ pinnedPreview: PreviewPanel) {
+        pinnedPreviews.append(pinnedPreview)
+        // Its tabs are its own from now on, the choice for the next text stays as it is.
+        pinnedPreview.onTabChange = nil
+        pinnedPreview.onPin = nil
+        pinnedPreview.onClose = { [weak self, weak pinnedPreview] in
+            self?.pinnedPreviews.removeAll { $0 === pinnedPreview }
+        }
+        preview = PreviewPanel()
+        connect(preview, markdown: pinnedPreview.showsMarkdown)
     }
 
     // MARK: Showing and closing

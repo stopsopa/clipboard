@@ -1,7 +1,23 @@
 import AppKit
 import ClipboardCore
 
+/// A part of the preview that moves the whole window when dragged.
+private final class DragHandle: NSView {
+    var onDrag: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        onDrag?()
+        window?.performDrag(with: event)
+    }
+}
+
 /// Shows the complete text or a large image. Never takes the keyboard from the popup.
+///
+/// The window is moved by dragging the bar of a text or the image itself. The pin makes it
+/// stay: the popup then lets go of it and opens the next preview in a new window, so any
+/// number of pinned previews can be left on the screen, each until its own button closes it.
 @MainActor final class PreviewPanel: NSObject {
     private let container = NSView()
     private lazy var panel = PopupPanel(content: container, resizable: false)
@@ -57,10 +73,46 @@ import ClipboardCore
 
     var isVisible: Bool { itemID != nil }
 
+    /// True after the pin was clicked: the window stays until its own button closes it.
+    private(set) var pinned = false
+    /// Called when the user has pinned the window, the popup must not reuse it from then on.
+    var onPin: (() -> Void)?
+    /// Called when a pinned window was closed.
+    var onClose: (() -> Void)?
+    private weak var pinButton: NSButton?
+    /// True after the user dragged the window, so the next item is shown in the same place.
+    private var moved = false
+
     @objc func close() {
         itemID = nil
         text = nil
+        moved = false
         panel.orderOut(nil)
+        if pinned {
+            pinned = false
+            onClose?()
+        }
+    }
+
+    /// The second click on the pin closes the window, as nothing else would ever close it.
+    @objc private func togglePin() {
+        if pinned { return close() }
+        pinned = true
+        showPinState()
+        onPin?()
+    }
+
+    private func showPinState() {
+        pinButton?.image = NSImage(
+            systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: pinned ? "Unpin" : "Pin")
+        pinButton?.contentTintColor = pinned ? .controlAccentColor : nil
+        pinButton?.toolTip = pinned ? "Unpin and close" : "Keep this preview on the screen"
+    }
+
+    private func dragHandle() -> DragHandle {
+        let handle = DragHandle()
+        handle.onDrag = { [weak self] in self?.moved = true }
+        return handle
     }
 
     /// Placed beside the popup, so the list stays usable, or centered when there is no room.
@@ -89,13 +141,28 @@ import ClipboardCore
         view.frame = container.bounds
         view.autoresizingMask = [.width, .height]
         container.addSubview(view)
-        addCloseButton()
+        if content.text == nil {
+            // An image has no bar, so the whole image moves the window.
+            let handle = dragHandle()
+            handle.frame = container.bounds
+            handle.autoresizingMask = [.width, .height]
+            container.addSubview(handle)
+        }
+        addButtons()
 
         let x = if area.maxX <= popup.minX { area.maxX - size.width }
             else if area.minX >= popup.maxX { area.minX }
             else { area.midX - size.width / 2 }
         let y = min(max(popup.maxY - size.height, area.minY), area.maxY - size.height)
-        panel.setFrame(CGRect(origin: CGPoint(x: x, y: y), size: size), display: true)
+        var origin = CGPoint(x: x, y: y)
+        if moved && isVisible {
+            // Stays where the user dragged it: the same top left corner, kept on the screen.
+            let visible = screen.visibleFrame, old = panel.frame
+            origin = CGPoint(
+                x: max(visible.minX, min(old.minX, visible.maxX - size.width)),
+                y: max(visible.minY, min(old.maxY, visible.maxY) - size.height))
+        }
+        panel.setFrame(CGRect(origin: origin, size: size), display: true)
 
         // Where the preview covers the list, the second click of a double click must still
         // reach the row below it.
@@ -121,14 +188,23 @@ import ClipboardCore
             width: max(left, right), height: screen.height - 2 * gap)
     }
 
-    private func addCloseButton() {
+    /// The pin and, right of it, the close button in the top right corner.
+    private func addButtons() {
         let image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close preview")!
         let button = NSButton(image: image, target: self, action: #selector(close))
-        button.isBordered = false
         button.toolTip = "Close preview"
-        button.frame = NSRect(x: container.bounds.maxX - 34, y: container.bounds.maxY - 34, width: 28, height: 28)
-        button.autoresizingMask = [.minXMargin, .minYMargin]
-        container.addSubview(button)
+        let pin = NSButton(title: "", target: self, action: #selector(togglePin))
+        pin.imagePosition = .imageOnly
+        pinButton = pin
+        showPinState()
+        for (index, button) in [button, pin].enumerated() {
+            button.isBordered = false
+            button.frame = NSRect(
+                x: container.bounds.maxX - 34 - CGFloat(index) * 28, y: container.bounds.maxY - 34,
+                width: 28, height: 28)
+            button.autoresizingMask = [.minXMargin, .minYMargin]
+            container.addSubview(button)
+        }
     }
 
     /// A bar with the tabs on the left and the MIME type on the right, and the text below it.
@@ -149,8 +225,6 @@ import ClipboardCore
             view.translatesAutoresizingMaskIntoConstraints = false
             area.addSubview(view)
         }
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(tabs)
         let type = NSTextField(labelWithString: mime)
         type.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         type.textColor = .secondaryLabelColor
@@ -158,6 +232,12 @@ import ClipboardCore
         type.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         type.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(type)
+        // The bar moves the window. The handle lies over the label, but under the tabs.
+        let handle = dragHandle()
+        handle.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(handle)
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(tabs)
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: area.topAnchor),
             bar.leadingAnchor.constraint(equalTo: area.leadingAnchor),
@@ -165,8 +245,12 @@ import ClipboardCore
             bar.heightAnchor.constraint(equalToConstant: 36),
             tabs.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
             tabs.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            // Ends before the close button, which sits in the right corner of the bar.
-            type.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -42),
+            handle.topAnchor.constraint(equalTo: bar.topAnchor),
+            handle.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+            handle.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            handle.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            // Ends before the pin and the close button, which sit in the right corner of the bar.
+            type.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -70),
             type.leadingAnchor.constraint(greaterThanOrEqualTo: tabs.trailingAnchor, constant: 10),
             type.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             scroll.topAnchor.constraint(equalTo: bar.bottomAnchor),
