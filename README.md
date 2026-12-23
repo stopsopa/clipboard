@@ -62,7 +62,7 @@ third edits an image.
 
 **Editor.** A click on the right third of an image (or E) opens it in a window with tools: line, arrow, rectangle, oval, text, crop, colour,
 thickness, undo. Crop keeps the ratio, Shift frees it; Shift also makes lines straight and rectangles square.
-Below the image: format (AVIF, JPEG, PNG), quality and size, with the resulting dimensions and file size shown
+Below the image: format (AVIF, JPEG, PNG, WebP), quality and size, with the resulting dimensions and file size shown
 while you drag. A vertical bar over the image compares both: left of it the image as edited, right of it the
 encoded result; drag it, its place is remembered for the next image, like the size and place of the editor window. Nothing is stored until **Save as Version** (⌘S): the result is added under the original as a
 version, the original stays untouched. Versions are listed with → and hidden with ←.

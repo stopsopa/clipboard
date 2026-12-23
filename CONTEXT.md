@@ -39,7 +39,7 @@ Without xx: `swift test`, `/bin/bash scripts/build-app.sh`, `open dist/Clipboard
 ## Layout
 
 ```
-Package.swift               SwiftPM, Swift 5 language mode, one dependency: GRDB
+Package.swift               SwiftPM, Swift 5 language mode, two dependencies: GRDB, libwebp
 Sources/ClipboardCore/      library without UI, everything here is unit tested
 Sources/ClipboardApp/       the app: AppKit for the popup, SwiftUI for Settings and the bars of the popup
 Tests/ClipboardCoreTests/   swift-testing (import Testing), not XCTest
@@ -64,7 +64,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `ScriptRunner.swift` | runs one script: stdin in, stdout out, timeout, limits |
 | `TransformPipeline.swift` | `Transformer` (the config of one script) and the chain of them |
 | `SettingsFile.swift` | text of `~/.clipboard/config.yaml`: writes it with comments, reads it back, reports errors with their line |
-| `ImageCodec.swift` | `ImageFormat` (avif, jpeg, png), decode, scale, encode |
+| `ImageCodec.swift` | `ImageFormat` (avif, jpeg, png, webp), decode, scale, encode |
 | `Annotations.swift` | `Annotation` (a shape drawn in the editor), `ShapeRenderer` (draw, flatten into pixels), `CropMath` |
 | `MarkdownRenderer.swift` | Markdown → styled text for the preview. Parsing is Foundation's `AttributedString(markdown:)`, no library; this adds fonts, indents, bullets, table columns |
 | `CpavifToken.swift` | image ⇄ `cpavif_...` text, with limits for decoding |

@@ -1,10 +1,13 @@
+import Accelerate
 import CoreGraphics
 import Foundation
 import ImageIO
+import libwebp
 
-/// Formats the image editor can save. WebP is missing because macOS can only read it.
+/// Formats the image editor can save. macOS can only read WebP, so that one is written by
+/// libwebp, which is compiled into the app.
 public enum ImageFormat: String, CaseIterable, Codable, Sendable {
-    case avif, jpeg, png
+    case avif, jpeg, png, webp
 
     public var mime: String { "image/\(rawValue)" }
     public var label: String { rawValue.uppercased() }
@@ -16,6 +19,7 @@ public enum ImageFormat: String, CaseIterable, Codable, Sendable {
         case .avif: "public.avif"
         case .jpeg: "public.jpeg"
         case .png: "public.png"
+        case .webp: "org.webmproject.webp"
         }
     }
 }
@@ -70,12 +74,34 @@ public enum ImageCodec {
             image = flat
         case .png:
             break
+        case .webp:
+            return encodeWebP(image, quality: quality)
         }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             output, format.typeIdentifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, options as CFDictionary)
         return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+
+    /// Lossy WebP with transparency. libwebp wants the colours not multiplied by the alpha,
+    /// which a CGContext cannot hold, so they are divided back after drawing.
+    private static func encodeWebP(_ image: CGImage, quality: Double) -> Data? {
+        guard let context = context(width: image.width, height: image.height), let pixels = context.data
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        var buffer = vImage_Buffer(
+            data: pixels, height: vImagePixelCount(image.height), width: vImagePixelCount(image.width),
+            rowBytes: context.bytesPerRow)
+        guard vImageUnpremultiplyData_RGBA8888(&buffer, &buffer, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+        else { return nil }
+        var output: UnsafeMutablePointer<UInt8>?
+        let size = WebPEncodeRGBA(
+            pixels.assumingMemoryBound(to: UInt8.self), Int32(image.width), Int32(image.height),
+            Int32(context.bytesPerRow), Float(min(max(quality, 0), 1) * 100), &output)
+        guard let output else { return nil }
+        defer { WebPFree(output) }
+        return size > 0 ? Data(bytes: output, count: size) : nil
     }
 
     private static func onWhite(_ image: CGImage) -> CGImage? {

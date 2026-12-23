@@ -11,7 +11,7 @@ is organised is described in `CONTEXT.md`.
 | format, resolution and size in image rows | done |
 | versions (sub-images) with the sublist | done; shown with → or the "▸ 3" button of the row |
 | editor: line, arrow, rectangle, oval, text, crop, colour, thickness, undo | done; the button is called "Save as Version" |
-| export: quality, size, format, live result | done for AVIF, JPEG, PNG. **WebP is left out** (question 1) |
+| export: quality, size, format, live result | done for AVIF, JPEG, PNG and WebP (WebP by the bundled libwebp, as macOS cannot write it) |
 | comparison bar over the image: edited left, encoded result right | done, added after the plan; starts 10 % from the right, its place is remembered |
 | `cpavif_` text on paste, image from a copied text | done. No quality setting: an AVIF image is written as it is, others are converted at a fixed quality; a copied text finds the item it was made from instead of saving a second image. **Changed after the plan:** no switch and no image + text in one paste. Pasting an image shows a menu: image (default), path to a temporary file, or the text. **Base62 instead of base64** (section 4 below is outdated in this): digits and letters only, so a double click selects the whole text; spaces and line breaks inside are ignored |
 | preview at the mouse when a token was copied (A) | done |
