@@ -18,6 +18,7 @@ private final class DragHandle: NSView {
 /// The window is moved by dragging the bar of a text or the image itself. The pin makes it
 /// stay: the popup then lets go of it and opens the next preview in a new window, so any
 /// number of pinned previews can be left on the screen, each until its own button closes it.
+/// The grip in the bottom right corner resizes it, the same way as the history window.
 @MainActor final class PreviewPanel: NSObject {
     private let container = NSView()
     private lazy var panel = PopupPanel(content: container, resizable: false)
@@ -82,11 +83,15 @@ private final class DragHandle: NSView {
     private weak var pinButton: NSButton?
     /// True after the user dragged the window, so the next item is shown in the same place.
     private var moved = false
+    /// True after the user resized the window, so the next text is shown at the same size.
+    private var resized = false
+    private static let minSize = CGSize(width: 240, height: 160)
 
     @objc func close() {
         itemID = nil
         text = nil
         moved = false
+        resized = false
         panel.orderOut(nil)
         if pinned {
             pinned = false
@@ -120,16 +125,21 @@ private final class DragHandle: NSView {
         let area = Self.area(beside: popup, in: screen.visibleFrame)
         let view: NSView, size: CGSize
         if let text = content.text {
-            size = CGSize(width: min(900, area.width), height: min(700, area.height))
+            size = resized && isVisible
+                ? panel.frame.size : CGSize(width: min(900, area.width), height: min(700, area.height))
             view = textArea(text, mime: content.mime)
         } else {
             self.text = nil
             let width = CGFloat(max(1, content.width ?? 1)), height = CGFloat(max(1, content.height ?? 1))
             let scale = min(1, area.width / width, area.height / height)
-            size = CGSize(width: max(240, width * scale), height: max(160, height * scale))
+            let fitted = CGSize(width: width * scale, height: height * scale)
+            size = CGSize(
+                width: max(Self.minSize.width, fitted.width), height: max(Self.minSize.height, fitted.height))
             let imageView = NSImageView()
             imageView.image = NSImage(data: content.data)
-            imageView.imageScaling = .scaleProportionallyDown
+            // Grows with the window when it is resized. An image smaller than the smallest
+            // window is not blown up to fill it.
+            imageView.imageScaling = size == fitted ? .scaleProportionallyUpOrDown : .scaleProportionallyDown
             imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
             view = imageView
@@ -149,6 +159,7 @@ private final class DragHandle: NSView {
             container.addSubview(handle)
         }
         addButtons()
+        addResizeGrip()
 
         let x = if area.maxX <= popup.minX { area.maxX - size.width }
             else if area.minX >= popup.maxX { area.minX }
@@ -186,6 +197,19 @@ private final class DragHandle: NSView {
         return NSRect(
             x: right >= left ? popup.maxX + gap : screen.minX + gap, y: screen.minY + gap,
             width: max(left, right), height: screen.height - 2 * gap)
+    }
+
+    private func addResizeGrip() {
+        panel.minSize = Self.minSize
+        // A resized window is also kept in its place, as its top left corner is what stays.
+        let grip = ResizeGrip { [weak self] in
+            self?.resized = true
+            self?.moved = true
+        }
+        grip.frame = NSRect(
+            x: container.bounds.maxX - ResizeGrip.size, y: 0, width: ResizeGrip.size, height: ResizeGrip.size)
+        grip.autoresizingMask = [.minXMargin, .maxYMargin]
+        container.addSubview(grip)
     }
 
     /// The pin and, right of it, the close button in the top right corner.

@@ -41,6 +41,7 @@ No `xattr` needed for an own build. With [xx](https://github.com/stopsopa/xx): `
 | ↩, or click the left third of a row | paste; for an image a small menu asks how (↑ ↓ ↩, or 1 2 3, ⎋ cancels) |
 | Space, or click the middle of a row | full preview on / off |
 | drag the bar of a text preview, or the image | move the preview |
+| drag the grip in the bottom right corner of the preview | resize the preview |
 | pin in the preview | keep that preview on the screen, also after the window closes; the next preview opens in a new one, so many can stay. Its close button, or the pin again, closes it |
 | ⇥ | in the preview of a text: switch between the text as it is and rendered as Markdown |
 | E, or click the right third of an image | open the image editor |
