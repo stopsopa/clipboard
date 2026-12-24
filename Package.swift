@@ -19,6 +19,8 @@ let package = Package(
         ),
         .executableTarget(name: "ClipboardApp", dependencies: ["ClipboardCore"]),
         .testTarget(name: "ClipboardCoreTests", dependencies: ["ClipboardCore"]),
+        // The parts of the app which are plain calculation (no window, no clipboard, no keyboard hook).
+        .testTarget(name: "ClipboardAppTests", dependencies: ["ClipboardApp", "ClipboardCore"]),
     ],
     swiftLanguageModes: [.v5]
 )
