@@ -377,6 +377,17 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         model.select(shape.id)
     }
 
+    /// Esc in the text field gives up what was typed: a new text is not added, an edited one
+    /// stays as it was. Without this the key travels on to the window, which closes the
+    /// whole editor on Esc.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)), let field = textField else { return false }
+        field.stringValue = editedShape?.text ?? ""
+        commitText()
+        window?.makeFirstResponder(self)
+        return true
+    }
+
     func controlTextDidEndEditing(_ notification: Notification) {
         commitText()
         window?.makeFirstResponder(self)
