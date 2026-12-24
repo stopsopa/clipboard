@@ -77,6 +77,22 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         #expect(try store.list(sort: .newest, search: "%", type: .withoutText).isEmpty)
     }
 
+    /// The window reads the history in pieces and shows the number of all items next to them.
+    @Test func limitGivesTheFirstItemsAndCountAllOfThem() throws {
+        let store = try makeStore()
+        let png = bitmap().representation(using: .png, properties: [:])!
+        try store.add(TypeDetector.image(from: png)!, sourceApp: nil, limit: 0)
+        for text in ["a1", "b", "a2", "a3"] { try store.add(.init(text: text), sourceApp: nil, limit: 0) }
+        #expect(try store.list(sort: .newest, limit: 2).map(\.textStart) == ["a3", "a2"])
+        #expect(try store.list(sort: .newest, search: "a", limit: 2).map(\.textStart) == ["a3", "a2"])
+        #expect(try store.list(sort: .newest, limit: 0).isEmpty)
+        #expect(try store.list(sort: .newest, limit: nil).count == 5)
+        #expect(try store.count(search: "") == 5)
+        #expect(try store.count(search: "a") == 3)
+        #expect(try store.count(search: "", type: .withoutText) == 1)
+        #expect(try store.count(search: "a", type: .withoutText) == 0)
+    }
+
     @Test func fileHandling() throws {
         let store = try makeStore()
         try store.add(.init(text: "a"), sourceApp: nil, limit: 0)

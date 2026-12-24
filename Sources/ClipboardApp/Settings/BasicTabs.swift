@@ -153,6 +153,9 @@ struct GeneralTab: View {
             limit = model.config.itemLimit
             launchAtLogin = Permissions.loginItemEnabled
         }
+        // A change of max_items in the settings file while this tab is open: without this the
+        // field kept the old number and "Apply" would write it back.
+        .onChange(of: model.config.itemLimit) { _, new in limit = new }
         .confirmationDialog(
             "Copy the current history to the new file?",
             isPresented: Binding(get: { newPath != nil }, set: { if !$0 { newPath = nil } }),

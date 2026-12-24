@@ -64,12 +64,21 @@ private final class DragHandle: NSView {
         tabs.selectedSegment = showsMarkdown ? 1 : 0
         let content = showsMarkdown
             ? MarkdownRenderer.render(text, fontSize: 14)
-            : NSAttributedString(string: text, attributes: [
+            : NSAttributedString(string: Self.plain(text), attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
                 .foregroundColor: NSColor.labelColor,
             ])
         textView.textStorage?.setAttributedString(content)
         textView.scroll(.zero)
+    }
+
+    /// The text for the "Text" tab: a very long one is cut at the same length as for Markdown,
+    /// to keep the preview quick, with a last line which says so. Pasting gives the whole text.
+    private static func plain(_ text: String) -> String {
+        let limit = MarkdownRenderer.maxLength
+        // Counted in UTF-16 units, which is much quicker than counting characters.
+        guard text.utf16.count > limit else { return text }
+        return String(text.prefix(limit)) + "\n\n… the preview ends here, the text is longer."
     }
 
     var isVisible: Bool { itemID != nil }

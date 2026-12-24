@@ -13,42 +13,7 @@ crash was found, the rest are edge cases, performance limits and small inconsist
 
 ## 1. Bugs
 
-### 1.1 Crash: a huge or infinite script timeout (high)
-
-**Fixed**: limit of 3600 s (`SettingsFile.maxTimeout`) in the parser and in the text field,
-and `SettingsFile.validTimeout` makes the rendering safe for values saved before the limit.
-
-- `Sources/ClipboardCore/SettingsFile.swift:152` renders the timeout with
-  `String(Int(script.timeout))` whenever the value has no fraction.
-- `SettingsFile.swift:262` accepts any `Double` above 0, so `timeout: inf`, `timeout: 1e19`
-  or `timeout: 1e400` pass the parser. `Int(...)` of such a value traps.
-- The app writes the file right after reading it (`AppModel.swift:179`), so the crash comes
-  at once, and again at every start until the file is fixed by hand: a crash loop.
-- The same value can be typed in Settings > Transformers > "Timeout in seconds"
-  (`TransformersTab.swift:100` only rejects values `<= 0`).
-- Side effect: with `inf` the JSON encoder fails and `Config.save()` (`AppModel.swift:94`)
-  drops the error silently, so nothing is saved to UserDefaults either.
-
-Fix: one upper limit (for example 3600 s) and `isFinite` in the parser and in the text field,
-and a rendering which cannot trap.
-
-### 1.2 Esc in the text tool of the editor probably closes the window (medium, verify)
-
-**Fixed in code, not tried in the running app**: `CanvasView` takes Esc of the text field
-itself (`control(_:textView:doCommandBy:)`) and gives up the typed text.
-
-`EditorWindow.swift:11` turns every `cancelOperation` into `performClose`. While the text
-field of the canvas (`CanvasView.swift:337`) has the keyboard, Esc is not handled by
-`CanvasView.keyDown` but travels up to the window. Expected: Esc ends the text. Suspected:
-it asks "Close without saving?" or closes the editor.
-
-### 1.3 Unbalanced `NSCursor.pop()` in the colour picker (low)
-
-**Fixed**: `cursorPushed` remembers the push, `stop()` pops only then.
-
-`ScreenColorPicker.swift:87` pops in every `stop()`, but the push happens only in
-`showOverlays()` (`:101`). When `SCShareableContent` fails, `stop()` runs before any push.
-Fix: remember whether the cursor was pushed.
+Fixed findings are moved to `FIXED.md` and keep their number: 1.1, 1.2 and 1.3 are there.
 
 ### 1.4 The delete button skips its confirmation for assistive tools (low)
 
@@ -64,69 +29,162 @@ Fix (not applied), about 6 lines in `DeleteButton.swift`:
 - `mouseExited` never comes for VoiceOver, so the state would stay at the question. The
   `reset()` in `ItemCell.configure` already covers the reuse of the row.
 
-### 1.5 The limit field in Settings can show an old value (low)
-
-`BasicTabs.swift:61,153`: `limit` is copied from the config only in `onAppear`. A change of
-`max_items` in `config.yaml` while the tab is open leaves the old number in the field, and
-"Apply" would write it back.
-
-Fix (not applied), one line in `GeneralTab` next to the existing `.onAppear`:
-
-```swift
-.onChange(of: model.config.itemLimit) { _, new in limit = new }
-```
-
-It also replaces a number which is typed but not applied yet, when the file changes at that
-moment. Acceptable: the file wins everywhere else too.
-
 ## 2. Robustness and edge cases
 
-- **Shortcuts in `config.yaml` depend on the keyboard layout** (`Keyboard.swift:51,113`).
-  A character which no key of the current layout types makes `Shortcut(text:)` return nil,
-  and then the whole file is rejected (`AppModel.swift:54`). A file written on a US layout
-  can fail after switching the layout. Idea: reject only that one key and keep the old
-  shortcut, with a line in the settings log.
-- **Open and search shortcut may be the same**: nothing checks it (`BasicTabs.swift:232`).
-- **No retry after a lost database file** (`PasteboardMonitor.swift:36`): after an unmounted
-  disk the store stays nil until "Try Again" is clicked, and copies made meanwhile are lost
-  without a second warning. Idea: try to open again at every clipboard change.
-- **No single instance guard**: a build from `dist/` and an installed app can run together,
-  both record into the same file and fight over the hot key.
-- **Text wins over an image on the pasteboard** (`TypeDetector.swift:72`). Right for Excel,
-  as the comment says, but **verify** "Copy Image" in Safari and Figma: when they also put a
-  URL or a name as text, the image is stored as text.
-- **No size limit for copied content**: a text or image of hundreds of MB is read on the
-  main thread (`PasteboardMonitor.swift:33`) and stored. Images from files have a limit
-  (100 MB), the pasteboard has none.
-- **`ScriptRunner.kill`** (`ScriptRunner.swift:117`): a child started by `Process` is not a
-  process group leader, so only the script itself gets the signal. A background child which
-  keeps stdout open leaves one reader thread blocked for as long as it lives.
-- **`CropMath.drag`** (`Annotations.swift:233`): after the `fit` scaling with a ratio, a side
-  can get smaller than `minSide`.
-- **`MarkdownRenderer.render`** (`MarkdownRenderer.swift:19`): the fallback returns the whole
-  text, not the text cut to `maxLength`.
-- **`SettingsFile.quoted`** (`SettingsFile.swift:362`) does not escape `\r`; a label with a
-  carriage return does not survive a round trip.
-- **`scripts/test-ci.sh:40,65`**: `IFS="\n"` sets the separators to the two characters `\`
-  and `n`, not to a line break. Harmless for process ids, but not what it says. `IFS=` is
-  enough.
+None of the fixes below is applied. Each one says where the change goes and what it costs.
+
+### 2.1 Shortcuts in `config.yaml` depend on the keyboard layout
+
+`Keyboard.swift:51,113`: a character which no key of the current layout types makes
+`Shortcut(text:)` return nil, and then the whole file is rejected (`Config.apply` in
+`AppModel.swift`). A file written on a US layout can fail after switching the layout.
+
+Fix, in `Config.apply`:
+
+- An unusable `open_shortcut` or `search_shortcut` no longer throws. The shortcut of the
+  running app stays, and `apply` returns the names of the keys it skipped.
+- `AppModel.readSettingsFile` writes one line per skipped key to the settings log
+  ("open_shortcut "cmd+`": no such key on this keyboard layout, kept ⌘§") and shows it as
+  `shortcutWarning`, not as `settingsError`, so the rest of the file is taken over and the
+  file is still written.
+- The file is not rewritten with the kept shortcut while the warning is there, otherwise a
+  short visit to another layout would change the file for good.
+
+Cost: about 20 lines. `Config.apply` is in the app target, so no test without step 6.
+
+### 2.2 Open and search shortcut may be the same
+
+`BasicTabs.swift`: nothing checks it. The open shortcut is global, so the search one would
+never arrive.
+
+Fix:
+
+- `ShortcutRecorder` gets the other shortcut as `taken`. A pressed combination which equals
+  it is refused with a beep, as an unusable one is now.
+- `Config.apply` throws "open_shortcut and search_shortcut must differ" for the file.
+
+Cost: about 10 lines.
+
+### 2.3 No retry after a lost database file
+
+`PasteboardMonitor.swift:36`: after an unmounted disk the store stays nil until "Try Again"
+is clicked, and copies made meanwhile are lost without a second warning.
+
+Fix, in `PasteboardMonitor.check`, before the `guard let store`:
+
+- When `model.store == nil`, `model.databaseError != nil` and the file exists again:
+  call `model.openDatabase()`. The copy which triggered it is then recorded as usual.
+- Not tried more often than the clipboard changes, so it costs one `fileExists` per copy.
+
+Cost: about 5 lines. A file which exists but stays broken (foreign database) is opened again
+at every copy; cheap, and the error text stays the same.
+
+### 2.4 No single instance guard
+
+A build from `dist/` and an installed app can run together, both record into the same file
+and fight over the hot key.
+
+Fix, first lines of `main.swift`:
+
+- `NSRunningApplication.runningApplications(withBundleIdentifier:)` for the own bundle id,
+  without the own process. When one is found: `activate()` it (it shows Settings through
+  `applicationShouldHandleReopen`) and `exit(0)`.
+- `swift run` has no bundle id, so a development run is never stopped by this.
+
+Cost: about 8 lines. **Decision**: a signed build from `dist/` has the same bundle id as the
+installed app, so the two could no longer run side by side. An environment variable
+(`CLIPBOARD_ALLOW_SECOND=1`) would keep that possible.
+
+### 2.5 Text wins over an image on the pasteboard (verify)
+
+`TypeDetector.swift:72`. Right for Excel, as the comment says. To try: "Copy Image" in
+Safari and in Figma. When they also put a URL or a name as text, the image is stored as text.
+
+Fix, only when confirmed, in `TypeDetector.read`:
+
+- When the pasteboard has an image type and a text: the image wins if the text is one line
+  and is a URL (`URL(string:)` with a scheme) or looks like a file name with an image
+  extension. Any other text wins as today, which keeps Excel and Numbers right.
+- Test next to `textWinsOverImage` with both cases.
+
+Cost: about 15 lines and a test.
+
+### 2.6 No size limit for copied content
+
+A text or image of hundreds of MB is read on the main thread (`PasteboardMonitor.swift:33`)
+and stored. Images from files have a limit (100 MB), the pasteboard has none.
+
+Fix:
+
+- `TypeDetector.read` gets `maxBytes` (default: the existing `maxImageFileSize`, renamed to
+  `maxContentSize`). Text: skipped when `text.utf8.count` is above it. Image: skipped when
+  `data.count` is above it.
+- A skipped copy is not silent: `read` returns a new case `RawClip.tooLarge(bytes)`, and the
+  monitor shows "Not saved: 312 MB is above the limit of 100 MB" as notice of the popup.
+
+Cost: about 20 lines and a test. The read itself stays on the main thread: the pasteboard
+gives no size before the data, so the limit protects the database, not the one read.
+
+### 2.7 `ScriptRunner.kill` reaches only the script itself
+
+`ScriptRunner.swift:117`: a child started by `Process` is not a process group leader, so the
+test `getpgid(pid) == pid` is never true and only the script gets the signal. A background
+child which keeps stdout open leaves one reader thread blocked for as long as it lives.
+
+Fix:
+
+- Start the script with `posix_spawn` and `POSIX_SPAWN_SETPGROUP` instead of `Process`, so
+  it leads its own group and `kill(-pid, ...)` reaches its children. `Process` has no option
+  for it.
+- Smaller alternative, which keeps `Process`: after the time limit close the reading ends of
+  the pipes from the main thread of `run`, which ends the reader threads whatever the
+  children do. The children stay alive, but nothing of the app waits for them.
+
+Cost: the alternative is about 6 lines, the full fix about 60 with the pipe handling. The
+alternative is enough for the problem named here.
+
+### 2.8 `CropMath.drag` can go below `minSide`
+
+`Annotations.swift:233`: after the `fit` scaling with a ratio, a side can get smaller than
+`minSide`.
+
+Fix: after `fit`, when `min(width, height) < minSide`, return `rect` unchanged (the drag is
+refused at that point, the frame stays as it was). Scaling up again would leave the bounds.
+
+Cost: 2 lines and one case in `staysInsideAndNotTooSmall`.
+
+### 2.9 `MarkdownRenderer.render` fallback is not cut
+
+`MarkdownRenderer.swift:19`: the fallback returns the whole text, not the text cut to
+`maxLength`.
+
+Fix: take `String(source.prefix(maxLength))` once at the top and use it for the parser and
+for the fallback.
+
+Cost: 2 lines.
+
+### 2.10 `SettingsFile.quoted` does not escape `\r`
+
+`SettingsFile.swift`: a label with a carriage return does not survive a round trip, and the
+line reader cuts a `\r` at the end of a line.
+
+Fix: `quoted` writes `\r` as the two characters `\` `r`, `scalar` reads `r` after a
+backslash back. One case in `writesEverythingAndReadsItBack`.
+
+Cost: 2 lines and the test.
+
+### 2.11 `scripts/test-ci.sh`: `IFS="\n"`
+
+Lines 40 and 65: it sets the separators to the two characters `\` and `n`, not to a line
+break. Harmless for process ids, but not what it says.
+
+Fix: `IFS=` in both places, which is the usual form for reading whole lines.
+
+Cost: 2 words.
 
 ## 3. Performance
 
-Fine for the default limit of 1000 items. With `max_items: 0` (unlimited) these grow without
-bound:
-
-- `ItemStore.list` (`ItemStore.swift:115`) has no `LIMIT`: every opening of the popup loads
-  every row with up to 4000 characters, and the table asks for the height of each
-  (`RowView.swift:40` splits the text again per row).
-- Search (`PopupController.swift:644`) runs on the main thread at every keystroke, as a full
-  scan with a Swift function over the complete text of every item (`Database.swift:55`).
-  Ideas: a short debounce, the query off the main thread, or FTS5.
-- `PopupController.showPreview` (`:359`) and `EditorModel.export` (`EditorModel.swift:212`)
-  load or encode a whole image on the main thread. Noticeable with large screenshots in AVIF.
-- Typing in Settings > Transformers writes UserDefaults and `config.yaml` at every keystroke
-  (`AppModel.swift:102`). Cheap, but a debounce would save disk writes and log lines.
-- The plain text preview has no length limit (`PreviewPanel.swift:67`), the Markdown one has.
+Fixed, see `FIXED.md`.
 
 ## 4. Security and privacy
 
@@ -149,7 +207,6 @@ Possible additions:
   `Shortcut.text` / `Shortcut(text:)`, `RowSection.at` / `span`, `ResizeGrip.resize`,
   `PreviewPanel.area`, `RowLayout.previewLines`, `Config.load` (merge of missing keys).
   They would need a move into `ClipboardCore` or a test target for the app.
-- Missing case in the settings tests: the timeout limits of 1.1.
 
 ## 6. Small things
 
@@ -166,14 +223,14 @@ Possible additions:
 
 ## Fix plan
 
-In the order to do it. Done so far: 1.1, 1.2 (not tried in the running app), 1.3.
-Everything below is a plan, none of it is applied.
+In the order to do it. Everything below is a plan, none of it is applied. A finding which
+gets fixed leaves this file, with its row here, and goes to `FIXED.md`.
 
 ### Step 1: try in the running app, then decide
 
 | What | How to try | Fix when confirmed |
 | --- | --- | --- |
-| 1.2 Esc in the text tool | editor, text tool, type, Esc | already in the code; expected: the text is dropped, the window stays |
+| 1.2 Esc in the text tool (fix is in the code, see `FIXED.md`) | editor, text tool, type, Esc | nothing more when the text is dropped and the window stays |
 | "Copy Image" in Safari and Figma | copy an image in each, look at the new item | `TypeDetector.read`: the image wins when the text is a single URL or file name |
 
 ### Step 2: small bugs, a few lines each

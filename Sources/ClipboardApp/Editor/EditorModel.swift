@@ -208,13 +208,28 @@ struct Unchecked<Value>: @unchecked Sendable {
 
     // MARK: Result
 
-    /// The file Save writes: shapes painted in, cropped, scaled and encoded.
-    func export() -> ClipContent? {
-        let size = outputSize
-        guard let data = Self.render(
-            image, shapes: shapes, crop: crop, size: size, format: format, quality: quality / 100)
-        else { return nil }
-        return ClipContent(mime: format.mime, data: data, width: size.width, height: size.height)
+    /// True while Save encodes the image, the button waits then.
+    @Published private(set) var saving = false
+
+    /// The file Save writes: shapes painted in, cropped, scaled and encoded. Encoding a large
+    /// image takes a moment, so it runs off the main thread and `done` gets the result (nil
+    /// when the image could not be encoded) on the main thread. The image is taken as it is
+    /// at the call; a second call while the first one runs is ignored.
+    func export(_ done: @escaping (ClipContent?) -> Void) {
+        guard !saving else { return }
+        saving = true
+        let source = Unchecked(value: image), size = outputSize
+        let shapes = shapes, crop = crop, format = format, quality = quality / 100
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let data = Self.render(
+                source.value, shapes: shapes, crop: crop, size: size, format: format, quality: quality)
+            DispatchQueue.main.async {
+                self?.saving = false
+                done(data.map {
+                    ClipContent(mime: format.mime, data: $0, width: size.width, height: size.height)
+                })
+            }
+        }
     }
 
     nonisolated private static func render(

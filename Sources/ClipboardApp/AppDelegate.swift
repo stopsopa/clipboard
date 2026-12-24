@@ -44,6 +44,11 @@ import Combine
         }
     }
 
+    /// The settings file is written a moment after a change, here the last one must not be lost.
+    func applicationWillTerminate(_ notification: Notification) {
+        model.flushSettingsFile()
+    }
+
     /// Opening the app again (Finder, Spotlight) shows Settings, as there is no Dock icon.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         settings.show(.general)

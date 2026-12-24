@@ -103,7 +103,7 @@ struct Config: Codable, Equatable {
         didSet {
             guard config != oldValue else { return }
             config.save()
-            writeSettingsFile()
+            writeSettingsFileSoon()
             if config.watchSettingsFile != oldValue.watchSettingsFile { applyWatching() }
             onConfigChange?(oldValue)
         }
@@ -202,7 +202,30 @@ struct Config: Codable, Equatable {
         return "changed: " + names.joined(separator: ", ")
     }
 
+    /// The writing which waits for a pause in the changes.
+    private var pendingSettingsWrite: DispatchWorkItem?
+
+    /// Writes the file a moment after the last change of the settings. Typing a label or a
+    /// path in Settings changes them at every key, and each change was a write of the file
+    /// and a line in the log.
+    private func writeSettingsFileSoon() {
+        pendingSettingsWrite?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.writeSettingsFile() }
+        pendingSettingsWrite = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// Writes a change which still waits. Called when the app quits: the file wins over the
+    /// saved settings at the next start, so a change which never reached it would be lost.
+    func flushSettingsFile() {
+        guard let pending = pendingSettingsWrite, !pending.isCancelled else { return }
+        pending.cancel()
+        writeSettingsFile()
+    }
+
     private func writeSettingsFile() {
+        pendingSettingsWrite?.cancel()
+        pendingSettingsWrite = nil
         guard settingsError == nil else { return }
         let text = config.settingsFile.render(defaults: Config().settingsFile, home: NSHomeDirectory())
         guard text != settingsText else { return }

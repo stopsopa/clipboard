@@ -47,6 +47,24 @@ import SwiftUI
     /// Changes when the window closes, so a script that finishes later pastes nothing.
     private var session = 0
 
+    /// The history is read in pieces of this many items: the first one when the window opens,
+    /// the next ones when the list is scrolled to its end. A history without a limit of items
+    /// would otherwise be read as a whole at every opening.
+    private static let pageSize = 500
+    /// How many top-level items are asked for now, and how many of them came.
+    private var shownLimit = PopupController.pageSize
+    private var shownTop = 0
+    /// More items exist than the list shows.
+    private var hasMore: Bool { shownTop < state.count }
+    /// The next piece was asked for and is not in the list yet.
+    private var loadingMore = false
+    /// Typing in the search field searches a moment after the last key, off the main thread.
+    private var pendingSearch: DispatchWorkItem?
+    /// Changes with every reading of the list, so the result of an older search is dropped.
+    private var listGeneration = 0
+    /// Changes with every preview asked for or closed, so content which arrives late is dropped.
+    private var previewRequest = 0
+
     init(
         model: AppModel, openSettings: @escaping (SettingsTab) -> Void,
         openEditor: @escaping (ItemSummary) -> Void, pickColor: @escaping () -> Void
@@ -117,8 +135,9 @@ import SwiftUI
         session += 1
         state.busy = false
         pendingPreview?.cancel()
+        pendingSearch?.cancel()
         hidePasteMenu()
-        preview.close()
+        closePreview()
         panel.orderOut(nil)
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
@@ -162,32 +181,131 @@ import SwiftUI
 
     private func reload(selectFirst: Bool) {
         let selected = selectedItem?.id
+        // Back at the top of the list only its first piece is needed.
+        if selectFirst { shownLimit = Self.pageSize }
         refresh()
         select(selectFirst ? 0 : items.firstIndex { $0.id == selected } ?? 0)
     }
 
+    /// What one reading of the history gives: the rows, how many of them are top-level items,
+    /// and how many top-level items exist without the limit.
+    private struct Listing: Sendable {
+        var rows: [ItemSummary] = []
+        var top = 0
+        var total = 0
+    }
+
+    /// What a reading of the history depends on, taken on the main thread.
+    private struct ListQuery: Sendable {
+        // Foundation has a type of the same name.
+        let sort: ClipboardCore.SortOrder
+        let reversed: Bool
+        let search: String
+        let type: TypeFilter
+        let expanded: Set<Int64>
+        let limit: Int
+    }
+
+    private var listQuery: ListQuery {
+        ListQuery(
+            sort: model.config.sort, reversed: model.config.sortReversed,
+            search: state.searching ? searchField.stringValue : "", type: model.config.typeFilter,
+            expanded: expanded, limit: shownLimit)
+    }
+
+    /// Reads the database, so it may be slow with a search in a large history.
+    nonisolated private static func listing(_ query: ListQuery, in store: ItemStore) throws -> Listing {
+        let top = try store.list(
+            sort: query.sort, reversed: query.reversed, search: query.search, type: query.type,
+            limit: query.limit)
+        var result = Listing(top: top.count)
+        // Fewer than asked for: that is all of them, no need to count.
+        result.total = top.count < query.limit
+            ? top.count : try store.count(search: query.search, type: query.type)
+        for item in top {
+            result.rows.append(item)
+            if item.versionCount > 0, query.expanded.contains(item.id) {
+                result.rows += try store.versions(of: item.id)
+            }
+        }
+        return result
+    }
+
+    private func show(_ listing: Listing) {
+        items = listing.rows
+        shownTop = listing.top
+        state.count = listing.total
+        table.reloadData()
+    }
+
     private func refresh() {
         hidePasteMenu()
-        var rows: [ItemSummary] = [], count = 0
+        // This reading is the newest one: a search still on its way must not replace it.
+        pendingSearch?.cancel()
+        listGeneration += 1
+        var listing = Listing()
         do {
-            let top = try model.store?.list(
-                sort: model.config.sort, reversed: model.config.sortReversed,
-                search: state.searching ? searchField.stringValue : "",
-                type: model.config.typeFilter) ?? []
-            count = top.count
-            for item in top {
-                rows.append(item)
-                if item.versionCount > 0, expanded.contains(item.id), let store = model.store {
-                    rows += try store.versions(of: item.id)
-                }
-            }
+            if let store = model.store { listing = try Self.listing(listQuery, in: store) }
         } catch {
-            rows = []
             state.notice = error.localizedDescription
         }
-        items = rows
-        state.count = count
-        table.reloadData()
+        show(listing)
+    }
+
+    /// For typing in the search field: waits for a pause between the keys, searches off the
+    /// main thread and shows the result when no newer reading of the list has started since.
+    private func searchSoon() {
+        pendingSearch?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.search() }
+        pendingSearch = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    private func search() {
+        guard panel.isVisible, let store = model.store else { return }
+        hidePasteMenu()
+        shownLimit = Self.pageSize
+        listGeneration += 1
+        let generation = listGeneration, query = listQuery
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try Self.listing(query, in: store) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, generation == listGeneration, panel.isVisible else { return }
+                switch result {
+                case .success(let listing): show(listing)
+                case .failure(let error):
+                    show(Listing())
+                    state.notice = error.localizedDescription
+                }
+                select(0)
+            }
+        }
+    }
+
+    /// The table was scrolled: close to its end the next piece of the history is read.
+    @objc private func scrolled() {
+        guard hasMore, !loadingMore, table.visibleRect.maxY >= table.bounds.maxY - 600 else { return }
+        loadingMore = true
+        // Not inside the scrolling itself, which may come from a reload of the table.
+        DispatchQueue.main.async { [weak self] in self?.loadMore() }
+    }
+
+    private func loadMore() {
+        defer { loadingMore = false }
+        guard panel.isVisible, hasMore else { return }
+        let selected = selectedItem?.id
+        shownLimit += Self.pageSize
+        refresh()
+        // Without `select`, which would scroll back to the selected row.
+        if let row = items.firstIndex(where: { $0.id == selected }) {
+            table.selectRowIndexes([row], byExtendingSelection: false)
+        }
+    }
+
+    /// Closes the preview which follows the selection, also one whose content is still loading.
+    private func closePreview() {
+        previewRequest += 1
+        preview.close()
     }
 
     /// Shows or hides the versions of an image, keeping the selection on the same item.
@@ -215,7 +333,7 @@ import SwiftUI
     private func select(_ row: Int) {
         guard !items.isEmpty else {
             state.selectedMime = nil
-            preview.close()
+            closePreview()
             return
         }
         // The table reports only a changed row number, not another item in the same row.
@@ -255,7 +373,7 @@ import SwiftUI
             if section == .edit {
                 edit(item)
             } else if wasShown {
-                preview.close()
+                closePreview()
             } else {
                 showPreview()
             }
@@ -277,7 +395,7 @@ import SwiftUI
     private func edit(_ item: ItemSummary) {
         guard item.isImage else { return }
         pendingPreview?.cancel()
-        preview.close()
+        closePreview()
         if !state.pinned { close() }
         openEditor(item)
     }
@@ -319,7 +437,7 @@ import SwiftUI
 
         switch Int(event.keyCode) {
         case kVK_Escape:
-            if preview.isVisible { preview.close() } else { close() }
+            if preview.isVisible { closePreview() } else { close() }
         case kVK_Return, kVK_ANSI_KeypadEnter:
             if !event.isARepeat, let item = selectedItem { requestPaste(item) }
         case kVK_DownArrow:
@@ -335,7 +453,7 @@ import SwiftUI
             if let item = selectedItem, item.color != nil {
                 requestPaste(item)
             } else if preview.isVisible {
-                preview.close()
+                closePreview()
             } else {
                 showPreview()
             }
@@ -358,10 +476,20 @@ import SwiftUI
 
     private func showPreview() {
         // A colour is shown by its row already, a window with its text would add nothing.
-        if selectedItem?.color != nil { return preview.close() }
-        guard let item = selectedItem, let screen = panel.screen,
-              let content = try? model.store?.content(id: item.id) else { return }
-        preview.show(content, id: item.id, beside: panel.frame, on: screen)
+        if selectedItem?.color != nil { return closePreview() }
+        guard let id = selectedItem?.id, let store = model.store else { return }
+        previewRequest += 1
+        let request = previewRequest
+        // A large image takes a moment to come out of the database, the list must not wait for it.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let content = (try? store.content(id: id)).flatMap { $0 }
+            DispatchQueue.main.async { [weak self] in
+                // Dropped when the preview was closed or another item was asked for meanwhile.
+                guard let self, let content, request == previewRequest, panel.isVisible,
+                      selectedItem?.id == id, let screen = panel.screen else { return }
+                preview.show(content, id: id, beside: panel.frame, on: screen)
+            }
+        }
     }
 
     private func setSearching(_ on: Bool) {
@@ -501,7 +629,7 @@ import SwiftUI
             return
         }
         if state.pinned {
-            preview.close()
+            closePreview()
             // Reordering without makeKey hands the keyboard back to the other app.
             panel.orderOut(nil)
             panel.orderFrontRegardless()
@@ -539,6 +667,11 @@ import SwiftUI
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        // Tells when the list is scrolled, to read the next piece of the history at its end.
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
+            object: scroll.contentView)
 
         searchField.placeholderString = "Search text"
         searchField.delegate = self
@@ -641,7 +774,7 @@ extension PopupController: NSTableViewDataSource, NSTableViewDelegate {
 }
 
 extension PopupController: NSSearchFieldDelegate {
-    func controlTextDidChange(_ notification: Notification) { reload(selectFirst: true) }
+    func controlTextDidChange(_ notification: Notification) { searchSoon() }
 }
 
 extension PopupController: NSWindowDelegate {

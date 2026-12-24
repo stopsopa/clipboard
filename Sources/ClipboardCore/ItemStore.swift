@@ -111,9 +111,33 @@ public final class ItemStore: Sendable {
             parentID: row["parent_id"], versionCount: row["versions"])
     }
 
+    /// The condition of `list` and `count(search:type:)`: what is searched for and which kinds.
+    private static func filter(search: String, type: TypeFilter) -> String {
+        var filter = search.isEmpty ? "" : "AND text IS NOT NULL AND contains_text(text, ?)"
+        switch type {
+        case .all: break
+        case .textOnly: filter += " AND text IS NOT NULL"
+        case .withoutText: filter += " AND text IS NULL"
+        }
+        return filter
+    }
+
+    /// How many items `list` has for this search and these kinds, without its `limit`.
+    public func count(search: String, type: TypeFilter = .all) throws -> Int {
+        try queue.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT count(*) FROM items WHERE parent_id IS NULL \(Self.filter(search: search, type: type))
+                """, arguments: search.isEmpty ? [] : [search]) ?? 0
+        }
+    }
+
     /// The history without versions of images, those come from `versions(of:)`.
+    /// `limit` gives only the first items of the order (nil = all): the window shows the
+    /// history in pieces, so that a history without a limit of items doesn't have to be read
+    /// as a whole every time the window opens.
     public func list(
-        sort: SortOrder, reversed: Bool = false, search: String = "", type: TypeFilter = .all
+        sort: SortOrder, reversed: Bool = false, search: String = "", type: TypeFilter = .all,
+        limit: Int? = nil
     ) throws -> [ItemSummary] {
         let down = reversed ? "ASC" : "DESC"
         let up = reversed ? "DESC" : "ASC"
@@ -126,15 +150,13 @@ public final class ItemStore: Sendable {
             "text IS NULL, substr(text, 1, 200) COLLATE "
                 + DatabaseCollation.localizedCaseInsensitiveCompare.name + " \(up), id \(up)"
         }
-        var filter = search.isEmpty ? "" : "AND text IS NOT NULL AND contains_text(text, ?)"
-        switch type {
-        case .all: break
-        case .textOnly: filter += " AND text IS NOT NULL"
-        case .withoutText: filter += " AND text IS NULL"
-        }
+        let filter = Self.filter(search: search, type: type)
+        // SQLite reads a negative limit as "no limit".
+        let rows = limit.map { max(0, $0) } ?? -1
         return try queue.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT \(Self.summaryColumns) FROM items WHERE parent_id IS NULL \(filter) ORDER BY \(order)
+                LIMIT \(rows)
                 """, arguments: search.isEmpty ? [] : [search]
             ).map(Self.summary)
         }

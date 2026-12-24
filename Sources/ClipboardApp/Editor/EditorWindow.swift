@@ -74,17 +74,22 @@ private final class EscClosingWindow: NSWindow {
     private func save() {
         // Ends the editing of a text, so that it is part of the saved image.
         window.makeFirstResponder(canvas)
-        guard let content = model.export() else {
-            model.error = "The image could not be encoded."
-            return
-        }
-        do {
-            let version = try store.addVersion(content, parent: parent)
-            saved = true
-            window.close()
-            onSaved(version, parent)
-        } catch {
-            model.error = error.localizedDescription
+        model.error = nil
+        model.export { [weak self] content in
+            // The window was closed while the image was encoded: the user gave it up.
+            guard let self, window.isVisible else { return }
+            guard let content else {
+                model.error = "The image could not be encoded."
+                return
+            }
+            do {
+                let version = try store.addVersion(content, parent: parent)
+                saved = true
+                window.close()
+                onSaved(version, parent)
+            } catch {
+                model.error = error.localizedDescription
+            }
         }
     }
 
@@ -197,9 +202,11 @@ struct EditorView: View {
                     Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                 }
                 Spacer()
+                if model.saving { ProgressView().controlSize(.small) }
                 Button("Save as Version") { model.onSave?() }
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
+                    .disabled(model.saving)
                     .help("Adds the result to the history, under the image it was made from (⌘S)")
             }
         }
