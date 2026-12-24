@@ -1,7 +1,11 @@
 # Fixed findings
 
-Findings of `REVIEW.md` which are fixed. A finding moves here when its fix is in the code;
-its number stays the one it had in the review. What is still open stays in `REVIEW.md`.
+Findings of `REVIEW.md` which are closed: fixed, or abandoned (marked **Abandoned**, with the
+reason). A finding moves here when its fix is in the code; its number stays the one it had in
+the review. What is still open stays in `REVIEW.md`.
+
+Many fixes were **not tried in the running app**, only built and covered by tests where a
+test can reach them. The list of what to try by hand is in `REVIEW.md`.
 
 ## 1.1 Crash: a huge or infinite script timeout (high)
 
@@ -174,3 +178,207 @@ Limits:
 - The settings file `~/.clipboard/config.yaml` is not checked.
 
 Checked: build passes, 54 tests pass.
+
+## 1.4 The delete button skipped its confirmation for assistive tools (low)
+
+Fixed 2026-12-24. Not tried with VoiceOver.
+
+The finding: `DeleteButton.accessibilityPerformPress` deleted at once, the mouse needs two
+clicks. An image with versions was lost with one VoiceOver press.
+
+The fix: the press does the same two steps as the mouse: the first one asks, the second one
+deletes. The accessibility label follows the state (`describeState`), so the question is
+read after the first press ("Delete?" or "Delete with 3 versions?").
+
+## 2.1 Shortcuts in `config.yaml` depended on the keyboard layout
+
+Fixed 2026-12-24. Not tried in the running app.
+
+The finding: a character which no key of the current layout types made the whole settings
+file an error. A file written on a US layout could fail after switching the layout.
+
+The fix:
+
+- `Shortcut.parts(of:)` reads the modifiers and the name of the key without asking the
+  layout. `Config.apply` keeps the shortcut in use when the key doesn't exist, takes over
+  the rest of the file, and returns the names of the shortcuts it skipped.
+- `AppModel` writes a line per skipped shortcut to the settings log and shows it as
+  `settingsWarning` (orange, Settings > General), not as an error.
+- The file keeps its text for such a shortcut (`keptShortcuts`), so a short visit to another
+  layout doesn't change the file. Changing the shortcut in Settings writes the new one.
+- An unknown modifier or a shortcut without a modifier is still an error.
+- Tests: `ConfigTests`, `ShortcutTests`.
+
+## 2.2 Open and search shortcut could be the same
+
+Fixed 2026-12-24. Not tried in the running app.
+
+The finding: nothing stopped the same keys for both. The open shortcut works in every app,
+so the window was toggled and the search never got the keys, without any message.
+
+The fix: `ShortcutRecorder` refuses the keys of the other shortcut (`taken`) with a beep,
+and `Config.apply` makes a settings file with both equal an error ("open_shortcut and
+search_shortcut must differ"). Test: `refusesWhatCanNotWork`.
+
+## 2.3 No retry after a lost database file
+
+Fixed 2026-12-24. Not tried in the running app (needs a disk which is unmounted and back).
+
+The finding: after an unmounted disk the store stayed closed until "Try Again" was clicked,
+and copies made meanwhile were lost.
+
+The fix: `AppModel.databaseMissing` notes that the file was gone. At every copy
+`reopenMissingDatabase` opens it again when it is back, and that copy is recorded. Only for
+a missing file: a foreign file or wrong permissions are not tried again at every copy.
+
+## 2.4 No single instance guard
+
+Fixed 2026-12-24. **Not tried in the running app**, and it changes how the app starts, so try
+it first: see the row "one app at a time" in `REVIEW.md`.
+
+The finding: a build from `dist/` and an installed app could run together, both recorded
+into the same history file and fought over the global shortcut.
+
+The fix, `quitWhenAlreadyRunning` in `main.swift`, before anything else:
+
+- Another process with the same bundle id is running: this one opens the bundle of the
+  running one (which makes it show its Settings, as opening it from Finder does) and quits.
+- The other one gets 1.5 seconds to go away first, checked by its process id. `xx run`
+  stops the running app and starts the new build right after it; without the wait the new
+  build would have found the old one still there and quit, leaving no app at all.
+- `swift run` has no bundle id and is never stopped.
+- `CLIPBOARD_ALLOW_SECOND` in the environment switches the guard off, to run a build next
+  to the installed app on purpose.
+
+What it costs: starting the app while it runs takes up to 1.5 seconds until Settings shows.
+
+## 2.6 No size limit for copied content
+
+Fixed 2026-12-24. Not tried in the running app.
+
+The finding: a text or image of hundreds of MB was stored; only image files had a limit.
+
+The fix: `TypeDetector.maxContentSize` (100 MB) for a text, an image of the pasteboard and
+an image file. `TypeDetector.read` returns `RawClip.tooLarge(bytes)` above it, and the
+monitor shows "Not saved: the copied content has ..., the limit is ..." in the bottom bar of
+the history window (`AppModel.captureNotice`) until the next copy which is saved.
+Test: `tooLargeIsNotRead`.
+
+Left as it is: the content is still read once on the main thread, the pasteboard gives no
+size before the data. The limit protects the history file.
+
+## 2.7 `ScriptRunner.kill` reached only the script itself
+
+Fixed 2026-12-24.
+
+The finding: a script started with `Process` leads no process group, so a time limit
+stopped the script but not what it had started. A background child which kept stdout open
+left a thread of the app waiting for as long as it lived.
+
+The fix: `ScriptRunner.spawn` starts the script with `posix_spawn` as the leader of its own
+process group (with no open file of the app and default signals). `kill(group:)` sends
+SIGTERM, and SIGKILL half a second later, to the whole group. Waiting, the pipes and the
+reading of the exit status are done by hand now, the behaviour is the same.
+Test: `timeLimitStopsTheChildrenToo`; the older transformer tests pass unchanged.
+
+The smaller alternative of the review (closing the pipes) was dropped: closing a pipe does
+not wake a thread which waits in `read` on it.
+
+## 2.8 `CropMath.drag` could go below `minSide`
+
+Fixed 2026-12-24. With a ratio and no room for the smallest frame, the frame now stays as it
+was. Test: two cases in `staysInsideAndNotTooSmall`.
+
+## 2.9 `MarkdownRenderer.render` fallback was not cut
+
+Fixed 2026-12-24. The text is cut to `maxLength` once, for the parser and for the fallback.
+Test: a case in `plainTextStaysAsItIs`.
+
+## 2.10 `SettingsFile.quoted` did not escape `\r`
+
+Fixed 2026-12-24. A carriage return is written as `\r` and read back, also the pair
+`\r\n`, which is one character for Swift. Test: the label in `writesEverythingAndReadsItBack`.
+
+## 2.11 `scripts/test-ci.sh`: `IFS="\n"`
+
+**Abandoned** 2026-12-24: not an error of this project. The `bash-scripting` skill of the
+owner prescribes exactly `while IFS="\n" read -r LINE` for iterating over lines, and it
+works for the values read here. The script is unchanged.
+
+## 4.1 `ignore_apps`: apps whose copies are never stored
+
+**Abandoned** 2026-12-24, by decision of the owner of the project: it will not be built.
+The description stays here, to know what was meant.
+
+What it is: a new setting, a list of bundle ids. A copy made while one of these apps is in
+front is not saved to the history.
+
+Why: the app skips a copy today only when the app it comes from marks it as secret, with
+one of the markers of nspasteboard.org (`TypeDetector.isConfidential`: `ConcealedType`,
+`TransientType`, `AutoGeneratedType`). 1Password sets them, for example. An app which
+sets none gets everything it copies stored in the history file, readable there for as long
+as the item lives: some password managers, banking apps, a terminal with tokens, a remote
+desktop client. The user cannot change those apps, but could name them.
+
+How it would look in `config.yaml`:
+
+```yaml
+# Apps whose copies are never saved to the history, by bundle id.
+# The bundle id of an app: osascript -e 'id of app "Name of the app"'
+# default: []
+ignore_apps:
+  - com.bitwarden.desktop
+  - com.apple.Terminal
+```
+
+What it takes:
+
+- `SettingsFile`: a second list next to `transformers` (the parser knows one list of maps,
+  a list of plain values is new there), rendering, tests.
+- `Config`: `ignoredApps: [String]`, in `settingsFile` and `apply`.
+- `PasteboardMonitor.check`: it already reads the bundle id of the frontmost app as
+  `source`. One comparison more, before anything is read from the pasteboard.
+- Settings: a list in the General tab with add and remove, add offers the running apps.
+- The popup could show that a copy was skipped, otherwise a missing item looks like a bug.
+
+Limits, to know before deciding:
+
+- "The app in front" is not always the app which copied: a copy made by a background tool,
+  or right while switching apps, is attributed to the wrong one. The same weakness the
+  `source_app` column has today.
+- It does not protect what was stored before the app was put on the list.
+
+
+## 4.3 The folder of the settings file is private
+
+Fixed 2026-12-24. `~/.clipboard` is created with mode 0700 (`AppModel.writeSettingsFile`):
+the file in it names scripts which the app runs. A folder which exists already keeps its
+permissions, the app doesn't change them.
+
+## 4.4 Workflows use actions by commit
+
+Fixed 2026-12-24. `actions/checkout` is pinned to `3d3c42e5` (v7.0.1) and
+`googleapis/release-please-action` to `27f1e904` (v5.0.4), both read with `git ls-remote`
+on that day. A comment next to each says how to update. Not run: the workflows were not
+started after the change.
+
+What it costs: updates of the actions no longer come by themselves.
+
+## 5. Tests of the app target
+
+Fixed 2026-12-24. New test target `ClipboardAppTests` (`Tests/ClipboardAppTests`), which
+imports the app itself, so nothing had to move to `ClipboardCore`. 11 tests: texts of
+shortcuts, `Config.apply`, sections of a row, preview lines and row heights,
+`ResizeGrip.resize`, `PreviewPanel.area`. `Config.load` is not covered: it reads UserDefaults.
+
+## 6. Small things
+
+Fixed 2026-12-24, none tried in the running app:
+
+- `event.keyCode == 53` is `kVK_Escape` now.
+- The list of saved types in Settings > Transformers names `text/x-color`.
+- `AppModel` has one function which opens the history file (`open(_:create:)`).
+- The history file is no longer opened twice at the start.
+- `HotKey` removes its event handler and its hot key in `deinit`.
+- The key for the editor is the one which types "e" on the layout in use
+  (`KeyboardLayout.editKey`), not the physical key of a US keyboard.
