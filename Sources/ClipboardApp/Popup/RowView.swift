@@ -48,7 +48,9 @@ struct RowLayout {
 
 /// A row answers a click by where it was hit: the left third pastes, the middle shows the
 /// preview, the right third opens the editor. A text has nothing to edit, so its preview
-/// section reaches to the right edge. The sections are invisible until the mouse is over the row.
+/// section reaches to the right edge. A colour has nothing to preview either (the row shows
+/// it already), so its whole row is the paste section, which opens the menu of notations.
+/// The sections are invisible until the mouse is over the row.
 enum RowSection {
     case paste, preview, edit
 
@@ -60,16 +62,17 @@ enum RowSection {
         }
     }
 
-    static func at(x: CGFloat, width: CGFloat, isImage: Bool) -> RowSection {
-        if x < width / 3 { return .paste }
-        return isImage && x >= width * 2 / 3 ? .edit : .preview
+    static func at(x: CGFloat, width: CGFloat, item: ItemSummary) -> RowSection {
+        if item.color != nil || x < width / 3 { return .paste }
+        return item.isImage && x >= width * 2 / 3 ? .edit : .preview
     }
 
     /// Left and right edge of the section in a row of `width`, nil when the row doesn't have it.
-    func span(width: CGFloat, isImage: Bool) -> (min: CGFloat, max: CGFloat)? {
-        switch self {
-        case .paste: (0, width / 3)
-        case .preview: (width / 3, isImage ? width * 2 / 3 : width)
+    func span(width: CGFloat, item: ItemSummary) -> (min: CGFloat, max: CGFloat)? {
+        let isImage = item.isImage, isColor = item.color != nil
+        return switch self {
+        case .paste: (0, isColor ? width : width / 3)
+        case .preview: isColor ? nil : (width / 3, isImage ? width * 2 / 3 : width)
         case .edit: isImage ? (width * 2 / 3, width) : nil
         }
     }
@@ -145,7 +148,7 @@ final class ItemCell: NSView {
         let onButton = deleteButton.frame.contains(point)
             || (!versionsButton.isHidden && versionsButton.frame.contains(point))
         hovered = onButton || !bounds.contains(point)
-            ? nil : RowSection.at(x: point.x, width: bounds.width, isImage: item.isImage)
+            ? nil : RowSection.at(x: point.x, width: bounds.width, item: item)
     }
 
     override init(frame: NSRect) {
@@ -207,13 +210,13 @@ final class ItemCell: NSView {
     /// Only while the mouse is over the row: lines where the sections meet, a tint on the
     /// one under the mouse and what a click there does.
     private func drawSections(_ item: ItemSummary) {
-        guard let hovered, let span = hovered.span(width: bounds.width, isImage: item.isImage) else { return }
+        guard let hovered, let span = hovered.span(width: bounds.width, item: item) else { return }
         NSColor.labelColor.withAlphaComponent(0.07).setFill()
         NSRect(x: span.min, y: 0, width: span.max - span.min, height: bounds.height - 1).fill(using: .sourceOver)
 
         NSColor.labelColor.withAlphaComponent(0.28).setFill()
         for section in [RowSection.preview, .edit] {
-            if let start = section.span(width: bounds.width, isImage: item.isImage)?.min {
+            if let start = section.span(width: bounds.width, item: item)?.min {
                 NSRect(x: start - 0.5, y: 5, width: 1, height: bounds.height - 11).fill(using: .sourceOver)
             }
         }
@@ -225,7 +228,7 @@ final class ItemCell: NSView {
         // Placed where a row is usually empty: a text starts at the left, and the format and
         // size of an image stand in the middle of the height at the right.
         let width = size.width + 12
-        let x = hovered == .paste ? span.max - width - 8 : (span.min + span.max) / 2 - width / 2
+        let x = hovered == .paste ? span.max - width - 8 - (item.color == nil ? 0 : DeleteButton.idleWidth + 12) : (span.min + span.max) / 2 - width / 2
         let y = hovered == .edit && bounds.height >= 44 ? 6 : bounds.midY - 8
         let pill = NSRect(x: x, y: y, width: width, height: 16)
         NSColor.black.withAlphaComponent(0.6).setFill()

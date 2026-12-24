@@ -237,7 +237,7 @@ import SwiftUI
 
     /// Where in its row the item was clicked, see `RowSection`.
     private func clickedSection(_ item: ItemSummary) -> RowSection {
-        .at(x: table.clickPoint.x, width: table.bounds.width, isImage: item.isImage)
+        .at(x: table.clickPoint.x, width: table.bounds.width, item: item)
     }
 
     /// A click answers by the section of the row it hit: paste at once, preview, or the editor.
@@ -332,7 +332,13 @@ import SwiftUI
                 select(table.selectedRow - 1)
             }
         case kVK_Space where !typingInSearch:
-            if preview.isVisible { preview.close() } else { showPreview() }
+            if let item = selectedItem, item.color != nil {
+                requestPaste(item)
+            } else if preview.isVisible {
+                preview.close()
+            } else {
+                showPreview()
+            }
         case kVK_Delete where !typingInSearch, kVK_ForwardDelete where !typingInSearch:
             // Holding the key must not wipe the history.
             if !event.isARepeat, let item = selectedItem { deleteByKey(item) }
@@ -351,6 +357,8 @@ import SwiftUI
     }
 
     private func showPreview() {
+        // A colour is shown by its row already, a window with its text would add nothing.
+        if selectedItem?.color != nil { return preview.close() }
         guard let item = selectedItem, let screen = panel.screen,
               let content = try? model.store?.content(id: item.id) else { return }
         preview.show(content, id: item.id, beside: panel.frame, on: screen)

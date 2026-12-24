@@ -213,7 +213,8 @@ change: the type is the `mime` column. As it is `text/*`, search and the "Text O
   of 15 x 15 pixels around the mouse, no stream. Windows of this app are left out of the capture.
 - Needs Screen Recording (`Permissions.screenCaptureAllowed`, row in Settings > Permissions, optional). Without
   it the button asks macOS for it and opens that tab.
-- A colour row is one block in that colour (`ItemCell.drawContent`, height `RowLayout.colorHeight`).
+- A colour row is one block in that colour (`ItemCell.drawContent`, height `RowLayout.colorHeight`). It has no
+  preview: the whole row is the paste section (`RowSection`), and Space opens the menu of notations too.
 - Pasting a colour shows `PasteMenu` with the notations from `ColorFormats.all` (the first is the default). The
   chosen text keeps the mime `text/x-color` through the on-paste scripts, so their MIME rules can tell it apart.
 - **New notation = one entry in `ColorFormats.all`**, nothing else.
