@@ -39,6 +39,9 @@ import ScreenCaptureKit
     private var run = 0
     /// The colour the loupe shows now.
     private var current: ColorValue?
+    /// The crosshair cursor was pushed and has to be popped. It is pushed only once the
+    /// overlays are shown, and `stop` also runs when the start failed before that.
+    private var cursorPushed = false
 
     func start() {
         guard !active else { return }
@@ -84,7 +87,8 @@ import ScreenCaptureKit
         loupe.orderOut(nil)
         filters = [:]
         current = nil
-        NSCursor.pop()
+        if cursorPushed { NSCursor.pop() }
+        cursorPushed = false
     }
 
     private func showOverlays() {
@@ -99,6 +103,7 @@ import ScreenCaptureKit
         // The one under the mouse takes the keyboard, for ⎋.
         (overlays.first { NSMouseInRect(mouse, $0.frame, false) } ?? overlays.first)?.makeKey()
         NSCursor.crosshair.push()
+        cursorPushed = true
     }
 
     private func pick() {
