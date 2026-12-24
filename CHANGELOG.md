@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.0.0](https://github.com/stopsopa/clipboard/compare/v0.8.0...v1.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **database:** a history file with permissions other than owner only (for example 644) is no longer opened. Run chmod 600 on it, or press "Fix Permissions" in the window which appears.
+
+### Features
+
+* **app:** let only one Clipboard run at a time ([e554e2b](https://github.com/stopsopa/clipboard/commit/e554e2bbc2798eb07ea7b971e94cdce05ee4b0dc))
+* **database:** refuse a history file which other users can open ([6ecce43](https://github.com/stopsopa/clipboard/commit/6ecce436201da9d2a42c3f57c6cba66e8136e628))
+* **editor:** add WebP to the formats of the image editor ([1576172](https://github.com/stopsopa/clipboard/commit/1576172224c2f914aad05922cef9410d6925e8bf))
+* **picker:** add a colour picker with a loupe and colour items in the history ([dcc1015](https://github.com/stopsopa/clipboard/commit/dcc10157455fe1d7571278849a79a83f975eb448))
+* **picker:** make the whole row of a colour open the menu of notations ([d7f4425](https://github.com/stopsopa/clipboard/commit/d7f4425b6949f96f55757e375ae63770aad9bf54))
+* **popup:** add a GitHub link to the homepage in the footer of the history window ([5a87147](https://github.com/stopsopa/clipboard/commit/5a87147f3caa1769e8c572672b60d2601187c341))
+
+
+### Bug Fixes
+
+* **editor:** let Esc in the text tool give up the text instead of closing the editor ([25e1faa](https://github.com/stopsopa/clipboard/commit/25e1faa1206855ce47e185251ec2ce5d3580e910))
+* **picker:** pop the crosshair cursor only when the colour picker has pushed it ([8835a75](https://github.com/stopsopa/clipboard/commit/8835a75fed5ec750cf73dc792b7119ef500d1889))
+* **preview:** show the resize cursor over the grip of the preview window ([9233f4c](https://github.com/stopsopa/clipboard/commit/9233f4c5bd0b2d4fa015e647863b91fe3af12899))
+* **settings:** stop the crash on a huge or infinite timeout of a script ([e10ca74](https://github.com/stopsopa/clipboard/commit/e10ca74f554c75c1ecf59a45bea87a952f382240))
+
 ## [0.8.0](https://github.com/stopsopa/clipboard/compare/v0.7.0...v0.8.0) (2026-12-23)
 
 
