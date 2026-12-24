@@ -15,6 +15,9 @@ crash was found, the rest are edge cases, performance limits and small inconsist
 
 ### 1.1 Crash: a huge or infinite script timeout (high)
 
+**Fixed**: limit of 3600 s (`SettingsFile.maxTimeout`) in the parser and in the text field,
+and `SettingsFile.validTimeout` makes the rendering safe for values saved before the limit.
+
 - `Sources/ClipboardCore/SettingsFile.swift:152` renders the timeout with
   `String(Int(script.timeout))` whenever the value has no fraction.
 - `SettingsFile.swift:262` accepts any `Double` above 0, so `timeout: inf`, `timeout: 1e19`
