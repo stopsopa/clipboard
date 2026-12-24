@@ -27,14 +27,31 @@ import ClipboardCore
         let pasteboard = NSPasteboard.general
         guard pasteboard.changeCount != changeCount else { return }
         changeCount = pasteboard.changeCount
-        guard let store = model.store,
+        // A history file which had gone missing (an unmounted disk) may be back: without
+        // this nothing was recorded until "Try Again" was clicked in Settings.
+        guard model.reopenMissingDatabase(), let store = model.store,
               pasteboard.types?.contains(Self.ownContent) != true,
               !TypeDetector.isConfidential(pasteboard),
               let raw = TypeDetector.read(pasteboard) else { return }
+        if case .tooLarge(let bytes) = raw {
+            let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+            let limit = ByteCountFormatter.string(
+                fromByteCount: Int64(TypeDetector.maxContentSize), countStyle: .file)
+            model.captureNotice = "Not saved: the copied content has \(size), the limit is \(limit)."
+            return
+        }
+        model.captureNotice = nil
 
         // SQLite would keep writing to a deleted file without any error.
         guard FileManager.default.fileExists(atPath: store.path) else {
             model.databaseFailed(StoreError.fileMissing(store.path))
+            return
+        }
+        // The permissions were right when the file was opened, but they can be changed later.
+        do {
+            try DatabasePermissions.check(store.path)
+        } catch {
+            model.databaseFailed(error)
             return
         }
 

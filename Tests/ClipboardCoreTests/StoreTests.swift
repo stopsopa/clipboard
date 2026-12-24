@@ -109,6 +109,51 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
     }
 }
 
+@Suite struct DatabasePermissionsTests {
+    private func setMode(_ mode: Int, _ file: String) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file)
+    }
+
+    @Test func refusesAFileOthersCanOpen() throws {
+        let path = try makeStore().path
+        for mode in [0o644, 0o640, 0o604, 0o660, 0o606, 0o610, 0o601] {
+            try setMode(mode, path)
+            #expect(throws: StoreError.self) { try ItemStore(path: path, create: false) }
+            #expect(throws: StoreError.self) { try DatabasePermissions.check(path) }
+        }
+        for mode in [0o600, 0o400, 0o700] {
+            try setMode(mode, path)
+            try DatabasePermissions.check(path)
+        }
+    }
+
+    @Test func saysWhichFileAndFixesIt() throws {
+        let store = try makeStore()
+        try store.add(.init(text: "secret"), sourceApp: nil, limit: 0)
+        let path = store.path, journal = path + "-journal"
+        // A file SQLite left next to the history is checked too.
+        FileManager.default.createFile(atPath: journal, contents: nil, attributes: [.posixPermissions: 0o644])
+        do {
+            try DatabasePermissions.check(path)
+            Issue.record("the journal should be refused")
+        } catch StoreError.unsafePermissions(let history, let file, let mode) {
+            #expect(history == path && file == journal && mode == 0o644)
+        }
+        #expect(DatabasePermissions.command(for: path) == "chmod 600 '\(path)' '\(journal)'")
+
+        try setMode(0o666, path)
+        try DatabasePermissions.fix(path)
+        #expect(DatabasePermissions.mode(of: path) == 0o600 && DatabasePermissions.mode(of: journal) == 0o600)
+        try FileManager.default.removeItem(atPath: journal)
+        #expect(try ItemStore(path: path, create: false).count() == 1)
+    }
+
+    @Test func commandQuotesThePath() {
+        #expect(DatabasePermissions.command(for: "/nowhere/it's here.sqlite")
+            == "chmod 600 '/nowhere/it'\\''s here.sqlite'")
+    }
+}
+
 @Suite struct TypeDetectorTests {
     private func pasteboard() -> NSPasteboard { NSPasteboard(name: .init(UUID().uuidString)) }
 
@@ -118,6 +163,28 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         board.setData(bitmap().tiffRepresentation!, forType: .tiff)
         board.setString("cell", forType: .string)
         #expect(TypeDetector.resolve(TypeDetector.read(board)!) == ClipContent(text: "cell"))
+    }
+
+    /// Content above the limit is reported with its size and never becomes an item.
+    @Test func tooLargeIsNotRead() {
+        let board = pasteboard()
+        board.setString("0123456789", forType: .string)
+        guard case .tooLarge(10) = TypeDetector.read(board, maxBytes: 9) else {
+            Issue.record("a text above the limit should be too large")
+            return
+        }
+        guard case .text = TypeDetector.read(board, maxBytes: 10) else {
+            Issue.record("a text at the limit should be read")
+            return
+        }
+        let png = bitmap().representation(using: .png, properties: [:])!
+        let images = pasteboard()
+        images.setData(png, forType: .png)
+        guard case .tooLarge(png.count) = TypeDetector.read(images, maxBytes: png.count - 1) else {
+            Issue.record("an image above the limit should be too large")
+            return
+        }
+        #expect(TypeDetector.resolve(.tooLarge(10)) == nil)
     }
 
     @Test func tiffBecomesPNG() {

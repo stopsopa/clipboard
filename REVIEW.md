@@ -190,7 +190,9 @@ Fixed, see `FIXED.md`.
 
 Good already: the history file is created with mode 0600, `secure_delete` is on, the
 nspasteboard.org markers of password managers are respected, temporary files are 0600 in a
-0700 folder, a foreign SQLite file is refused.
+0700 folder, a foreign SQLite file is refused. A history file which others can open is
+refused as well, with a window which says how to fix it (added after this review, see 4.2 in
+`FIXED.md`).
 
 Possible additions:
 

@@ -4,12 +4,78 @@ import GRDB
 public enum StoreError: LocalizedError {
     case fileMissing(String)
     case foreignDatabase(String)
+    /// `file` (the history file `path` or a file SQLite keeps next to it) has the permissions
+    /// `mode`, which let other users of this computer read or change it.
+    case unsafePermissions(path: String, file: String, mode: Int)
 
     public var errorDescription: String? {
         switch self {
         case .fileMissing(let path): "Database file not found: \(path)"
         case .foreignDatabase(let path): "This SQLite file belongs to another app: \(path)"
+        case .unsafePermissions(_, let file, let mode):
+            "Other users of this computer can open the history file (permissions "
+                + "\(String(mode, radix: 8)), needed \(String(DatabasePermissions.required, radix: 8))): \(file)"
         }
+    }
+}
+
+/*
+ The permissions of the history file.
+
+ The history holds everything that was copied, passwords and tokens among it, so only its
+ owner may read it. The app creates the file with 600, but a file can arrive with other
+ permissions: one made by another tool, restored from a backup, copied from another computer,
+ or changed by hand. Such a file is not opened at all (`Database.open` asks `check` first):
+ opening it without a word would leave the history readable, and changing the permissions
+ without a word would hide from the user that the file had been open to others.
+ The app shows what is wrong and how to fix it (DatabasePermissionsWindow.swift).
+
+ Checked are the file itself and the files SQLite keeps next to it while it works, because
+ they hold parts of the same content.
+
+ Limit: a volume without permissions (exFAT, most network shares) reports the same mode for
+ every file and ignores chmod, so a history file there is always refused.
+ */
+public enum DatabasePermissions {
+    /// What the history file must have: its owner reads and writes, nobody else anything.
+    public static let required = 0o600
+
+    /// The history file and the files of SQLite next to it which exist now.
+    public static func files(of path: String) -> [String] {
+        [path, path + "-journal", path + "-wal", path + "-shm"].filter {
+            FileManager.default.fileExists(atPath: $0)
+        }
+    }
+
+    /// The permissions of a file, nil when it can't be asked.
+    public static func mode(of file: String) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: file))?[.posixPermissions] as? Int
+    }
+
+    /// Throws `StoreError.unsafePermissions` for the first file which the group or other
+    /// users may read, write or run.
+    public static func check(_ path: String) throws {
+        for file in files(of: path) {
+            if let mode = mode(of: file), mode & 0o077 != 0 {
+                throw StoreError.unsafePermissions(path: path, file: file, mode: mode)
+            }
+        }
+    }
+
+    /// Gives all the files the needed permissions. Throws when one of them can't be changed.
+    public static func fix(_ path: String) throws {
+        for file in files(of: path) {
+            try FileManager.default.setAttributes([.posixPermissions: required], ofItemAtPath: file)
+        }
+    }
+
+    /// The command for a terminal which does the same as `fix`.
+    public static func command(for path: String) -> String {
+        let existing = files(of: path)
+        let quoted = (existing.isEmpty ? [path] : existing).map {
+            "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        return "chmod \(String(required, radix: 8)) " + quoted.joined(separator: " ")
     }
 }
 
@@ -19,7 +85,10 @@ enum Database {
     static func open(path: String, create: Bool) throws -> DatabaseQueue {
         let files = FileManager.default
         let exists = files.fileExists(atPath: path)
-        if !exists {
+        if exists {
+            // Before anything is read: a file which others can open is refused.
+            try DatabasePermissions.check(path)
+        } else {
             guard create else { throw StoreError.fileMissing(path) }
             try files.createDirectory(
                 atPath: (path as NSString).deletingLastPathComponent,

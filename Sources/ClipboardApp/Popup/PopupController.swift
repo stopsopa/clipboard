@@ -466,7 +466,7 @@ import SwiftUI
             if let item = selectedItem { setVersionsShown(false, of: item.parentID ?? item.id) }
         case kVK_Tab where preview.hasTabs:
             preview.toggleTab()
-        case kVK_ANSI_E where !typingInSearch:
+        case KeyboardLayout.editKey where !typingInSearch:
             if let item = selectedItem { edit(item) }
         default:
             return false

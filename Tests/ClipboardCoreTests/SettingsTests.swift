@@ -29,7 +29,8 @@ import Testing
         file.theme = "light"
         file.showSelectedCpavif = true
         file.watchConfig = false
-        var script = Transformer(label: "Trim \"it\" # not a comment", path: "~/bin/trim.sh")
+        // With every character which is written with a backslash.
+        var script = Transformer(label: "Trim \"it\" # not a comment \\ \t \r \r\n \n", path: "~/bin/trim.sh")
         script.phase = .copy
         script.include = ["text/*", "image/png"]
         script.timeout = 2.5

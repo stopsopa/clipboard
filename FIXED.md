@@ -135,3 +135,42 @@ The fix: `PreviewPanel.plain` cuts the text of the "Text" tab at `MarkdownRender
 (300 000), with a last line which says that the text is longer. Pasting gives the whole text.
 
 Checked for all five: build passes, 51 tests pass.
+
+## 4.2 The permissions of the history file are enforced
+
+Added 2026-12-24, asked for after the review (section 4 only said that the file is created
+with mode 0600). **Not tried in the running app**: the check itself is covered by tests, the
+window was not looked at. To try: `chmod 644` on the history file, then start the app, or
+copy something while it runs; the window must appear, "Fix Permissions" must close it and
+the history must be back.
+
+What was missing: the app created its file with 600, but opened any file whatever its mode:
+one restored from a backup, made by another tool, or changed by hand.
+
+What it does now:
+
+- `DatabasePermissions` (`Sources/ClipboardCore/Database.swift`): `check` throws
+  `StoreError.unsafePermissions` when the history file, or a file SQLite keeps next to it
+  (`-journal`, `-wal`, `-shm`), may be read, written or run by the group or by others (any
+  bit of `077`). `Database.open` asks it before anything is read, so such a file is not
+  opened at all.
+- The same check runs at every copy (`PasteboardMonitor.check`), for a mode changed while
+  the app runs. The store is closed then.
+- The app never changes the mode without being asked. `DatabasePermissionsWindow` shows the
+  files with their modes, the `chmod 600 ...` command with a copy button, "Fix Permissions"
+  (runs the same), "Check Again" (after a fix in a terminal) and "Open Settings".
+- `AppModel.permissionProblem` holds the refused file. It is set at the start, when another
+  file is chosen in Settings, and at a copy; the window follows it and closes by itself when
+  the file was opened.
+- Tests: `DatabasePermissionsTests` (refused and accepted modes, the journal, the fix, the
+  quoting of the command).
+
+Limits:
+
+- A volume without permissions (exFAT, most network shares) reports one mode for every file
+  and ignores `chmod`: a history file there is always refused. The window says so and names
+  the way out (a file on the disk of the Mac).
+- Only the mode is checked, not the owner and not the folders above the file.
+- The settings file `~/.clipboard/config.yaml` is not checked.
+
+Checked: build passes, 54 tests pass.

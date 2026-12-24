@@ -110,7 +110,7 @@ private struct TransformerEditor: View {
                 .onChange(of: exclude) { transformer.exclude = MimeRule.parse(exclude) }
             Text("""
                 Separate with commas, e.g. text/*, image/png. “Except” wins. Saved types: text/plain, \
-                image/png, image/jpeg, image/webp, image/avif, image/bmp.
+                text/x-color (a picked colour), image/png, image/jpeg, image/webp, image/avif, image/bmp.
                 """)
                 .font(.caption).foregroundStyle(.secondary)
         }

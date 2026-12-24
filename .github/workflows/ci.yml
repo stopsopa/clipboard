@@ -26,7 +26,9 @@ jobs:
     # the whole job takes about 3 minutes, the default limit is 6 hours
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      # Pinned to the commit of the tag: a tag can be moved to other code later, a commit can't.
+      # To update: git ls-remote https://github.com/<owner>/<action> 'refs/tags/<tag>^{}' (or without ^{})
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # with a time limit: says which test hangs instead of running for hours
       - name: tests

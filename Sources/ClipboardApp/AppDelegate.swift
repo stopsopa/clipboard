@@ -19,6 +19,9 @@ import Combine
         self?.setHotKey(active: !recording)
     }
     private lazy var hotKey = HotKey { [weak self] in self?.popup.toggle() }
+    private lazy var permissions = DatabasePermissionsWindow(model: model) { [weak self] in
+        self?.settings.show(.general)
+    }
     private var statusItem: NSStatusItem?
     private var subscriptions: Set<AnyCancellable> = []
 
@@ -33,12 +36,14 @@ import Combine
         }
         selection.setEnabled(model.config.previewSelectedTokens)
         model.onConfigChange = { [weak self] old in self?.configChanged(from: old) }
+        permissions.start()
         model.openDatabase()
         setHotKey(active: true)
         monitor.start()
 
         if model.databaseError != nil {
-            settings.show(.general)
+            // A file refused for its permissions has its own window, which explains more.
+            if model.permissionProblem == nil { settings.show(.general) }
         } else if !Permissions.clipboardAllowed || !Permissions.accessibilityAllowed {
             settings.show(.permissions)
         }

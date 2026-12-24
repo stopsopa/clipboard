@@ -49,6 +49,16 @@ struct Shortcut: Codable, Equatable {
 
     /// Nil when the text names no key of the current keyboard layout or an unknown modifier.
     init?(text: String) {
+        guard let parts = Self.parts(of: text), let keyCode = KeyboardLayout.keyCode(named: parts.key)
+        else { return nil }
+        self.init(keyCode: Int(keyCode), modifiers: parts.modifiers)
+    }
+
+    /// The modifiers and the name of the key of a text such as "cmd+shift+v", nil when a
+    /// modifier is not known. Separate from `init(text:)`, because whether the key exists
+    /// depends on the keyboard layout in use, and a settings file must not be an error only
+    /// because it was written with another layout.
+    static func parts(of text: String) -> (modifiers: NSEvent.ModifierFlags, key: String)? {
         var parts = text.lowercased().split(separator: "+", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         // The key "+" itself: "cmd++" splits into "cmd", "", "".
@@ -56,7 +66,7 @@ struct Shortcut: Codable, Equatable {
             parts.removeLast(2)
             parts.append("+")
         }
-        guard let key = parts.popLast(), let keyCode = KeyboardLayout.keyCode(named: key) else { return nil }
+        guard let key = parts.popLast(), !key.isEmpty else { return nil }
         var flags: NSEvent.ModifierFlags = []
         for part in parts {
             switch part {
@@ -67,7 +77,7 @@ struct Shortcut: Codable, Equatable {
             default: return nil
             }
         }
-        self.init(keyCode: Int(keyCode), modifiers: flags)
+        return (flags, key)
     }
 
     /// Function keys work alone; anything else needs a modifier to not block typing.
@@ -119,6 +129,13 @@ enum KeyboardLayout {
             ?? character(for: keyCode, command: false)?.uppercased() ?? "Key \(keyCode)"
     }
 
+    /// The key that types "e" (opens the image editor from the history window), on any
+    /// layout: on Dvorak the key marked E on a US keyboard types ".".
+    static var editKey: Int {
+        Int((0..<UInt16(128)).first { character(for: $0, command: false)?.lowercased() == "e" }
+            ?? UInt16(kVK_ANSI_E))
+    }
+
     /// The key that types "v" while ⌘ is held. It differs on layouts such as Dvorak.
     static var pasteKey: CGKeyCode {
         (0..<128).first { character(for: $0, command: true) == "v" } ?? CGKeyCode(kVK_ANSI_V)
@@ -158,6 +175,13 @@ enum KeyboardLayout {
             MainActor.assumeIsolated { hotKey.action() }
             return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    // The handler holds a pointer to this object which is not counted, so it must not
+    // outlive it. Today there is one HotKey for the whole life of the app.
+    deinit {
+        if let reference { UnregisterEventHotKey(reference) }
+        if let handler { RemoveEventHandler(handler) }
     }
 
     /// Returns a message when the shortcut may not work.

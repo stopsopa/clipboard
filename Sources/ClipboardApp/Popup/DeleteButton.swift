@@ -6,7 +6,12 @@ import AppKit
 final class DeleteButton: NSView {
     static let idleWidth: CGFloat = 24
     /// The question shown after the first click, e.g. when more than the row itself goes.
-    var question = "Delete?" { didSet { needsDisplay = true } }
+    var question = "Delete?" {
+        didSet {
+            needsDisplay = true
+            describeState()
+        }
+    }
 
     private var title: NSAttributedString {
         NSAttributedString(string: question, attributes: [
@@ -43,6 +48,12 @@ final class DeleteButton: NSView {
     private func stateChanged() {
         if let superview { place(in: superview.bounds) }
         needsDisplay = true
+        describeState()
+    }
+
+    /// What VoiceOver reads: the question while the button asks, as the screen shows it.
+    private func describeState() {
+        setAccessibilityLabel(state == .confirming ? question : "Delete")
     }
 
     override func updateTrackingAreas() {
@@ -66,8 +77,11 @@ final class DeleteButton: NSView {
         if state == .confirming { onDelete?() } else { state = .confirming }
     }
 
+    /// The same two steps as with the mouse: the first press asks, the second one deletes.
+    /// No mouse leaves the button here, so the question stays until the row is reused
+    /// (`reset`, called by `ItemCell.configure`).
     override func accessibilityPerformPress() -> Bool {
-        onDelete?()
+        if state == .confirming { onDelete?() } else { state = .confirming }
         return true
     }
 

@@ -336,7 +336,7 @@ public struct SettingsFile: Equatable, Sendable {
         return line.hasSuffix("\r") ? String(line.dropLast()) : line
     }
 
-    /// The text of a value: in double quotes (with \\ \" \n \t), in single quotes, or plain.
+    /// The text of a value: in double quotes (with \\ \" \n \t \r), in single quotes, or plain.
     private static func scalar(_ value: String, line: Int) throws -> String {
         if value.hasPrefix("\"") {
             guard value.count >= 2, value.hasSuffix("\"") else {
@@ -348,6 +348,7 @@ public struct SettingsFile: Equatable, Sendable {
                     switch character {
                     case "n": result.append("\n")
                     case "t": result.append("\t")
+                    case "r": result.append("\r")
                     case "\\", "\"", "/": result.append(character)
                     default: throw ParseError(line: line, message: "unknown escape \\\(character)")
                     }
@@ -380,6 +381,9 @@ public struct SettingsFile: Equatable, Sendable {
             case "\"": result += "\\\""
             case "\n": result += "\\n"
             case "\t": result += "\\t"
+            // Also the pair "\r\n", which is one character for Swift.
+            case "\r": result += "\\r"
+            case "\r\n": result += "\\r\\n"
             default: result.append(character)
             }
         }

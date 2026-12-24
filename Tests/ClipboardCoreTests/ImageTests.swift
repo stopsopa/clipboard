@@ -107,6 +107,13 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
         #expect(bounds.contains(grown) && abs(grown.width / grown.height - 2) < 0.001)
         let tiny = CropMath.drag(start, handle: .right, by: CGSize(width: -900, height: 0), in: bounds, ratio: nil)
         #expect(tiny.width == CropMath.minSide)
+        // No room for the smallest frame of the ratio next to the edge: the frame stays.
+        let corner = CGRect(x: 390, y: 0, width: 10, height: 100)
+        let squeezed = CropMath.drag(
+            corner, handle: .bottom, by: CGSize(width: 0, height: 100), in: bounds, ratio: 0.1)
+        #expect(min(squeezed.width, squeezed.height) >= CropMath.minSide && bounds.contains(squeezed))
+        let narrow = CGRect(x: 396, y: 0, width: 4, height: 40)
+        #expect(CropMath.drag(narrow, handle: .bottom, by: CGSize(width: 0, height: 20), in: bounds, ratio: 0.1) == narrow)
         let moved = CropMath.drag(start, handle: .move, by: CGSize(width: 900, height: 900), in: bounds, ratio: 2)
         #expect(moved == CGRect(x: 200, y: 100, width: 200, height: 100))
     }
@@ -281,6 +288,8 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
             """]
         try sqlite.run()
         sqlite.waitUntilExit()
+        // sqlite3 creates the file readable by everybody, which the store refuses.
+        try DatabasePermissions.fix(path)
 
         let store = try ItemStore(path: path, create: false)
         #expect(try store.list(sort: .newest).map(\.textStart) == ["old"])

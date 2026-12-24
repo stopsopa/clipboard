@@ -233,6 +233,9 @@ public enum CropMath {
         let fit = min(1, roomX / width, roomY / height)
         width *= fit
         height *= fit
+        // No room for the smallest frame of this ratio: the frame stays as it was. Making it
+        // larger again would push it out of the bounds.
+        guard min(width, height) >= minSide else { return rect }
         return CGRect(
             x: left ? anchorX - width : right ? anchorX : anchorX - width / 2,
             y: top ? anchorY - height : bottom ? anchorY : anchorY - height / 2,

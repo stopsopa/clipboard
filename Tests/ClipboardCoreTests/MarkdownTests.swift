@@ -66,5 +66,8 @@ import Testing
     @Test func plainTextStaysAsItIs() {
         #expect(MarkdownRenderer.render("just a line").string == "just a line")
         #expect(MarkdownRenderer.render("").string == "")
+        // A text above the limit is cut, whatever the parser makes of it.
+        let long = String(repeating: "a", count: MarkdownRenderer.maxLength + 10)
+        #expect(MarkdownRenderer.render(long).string.count == MarkdownRenderer.maxLength)
     }
 }

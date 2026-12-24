@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import ClipboardCore
 import ServiceManagement
 import SwiftUI
@@ -114,6 +115,9 @@ struct GeneralTab: View {
                 }
                 if let message = model.settingsError {
                     Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                }
+                if let message = model.settingsWarning {
+                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
                 Toggle("Watch the file and take over its changes", isOn: $model.config.watchSettingsFile)
                 ScrollViewReader { scroll in
@@ -233,10 +237,14 @@ struct ShortcutsTab: View {
         Form {
             Section {
                 LabeledContent("Open clipboard") {
-                    ShortcutRecorder(shortcut: $model.config.openShortcut, onRecording: onRecording)
+                    ShortcutRecorder(
+                        shortcut: $model.config.openShortcut, taken: model.config.searchShortcut,
+                        onRecording: onRecording)
                 }
                 LabeledContent("Search in the clipboard window") {
-                    ShortcutRecorder(shortcut: $model.config.searchShortcut, onRecording: onRecording)
+                    ShortcutRecorder(
+                        shortcut: $model.config.searchShortcut, taken: model.config.openShortcut,
+                        onRecording: onRecording)
                 }
             }
             if let warning = model.shortcutWarning {
@@ -261,6 +269,9 @@ struct ShortcutsTab: View {
 
 struct ShortcutRecorder: View {
     @Binding var shortcut: Shortcut
+    /// The other shortcut of the app, which this one must not equal: the one which opens the
+    /// window works in every app, so the same keys would never reach the search.
+    let taken: Shortcut
     let onRecording: (Bool) -> Void
     @State private var monitor: Any?
 
@@ -275,10 +286,10 @@ struct ShortcutRecorder: View {
         onRecording(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let pressed = Shortcut(event: event)
-            if pressed.isUsable {
+            if pressed.isUsable && pressed != taken {
                 shortcut = pressed
                 stop()
-            } else if event.keyCode == 53 {
+            } else if Int(event.keyCode) == kVK_Escape {
                 stop()
             } else {
                 NSSound.beep()

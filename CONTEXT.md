@@ -80,6 +80,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `Paster.swift` | writes to the clipboard and presses ⌘V |
 | `Keyboard.swift` | `Shortcut`, `HotKey` (Carbon global shortcut), key names for the current layout |
 | `Permissions.swift` | status of permissions and links to System Settings |
+| `DatabasePermissionsWindow.swift` | the window shown when the history file was refused because others can read it |
 | `Theme.swift` | `Theme` (system / light / dark), `Palette` (colours), `ColorView` |
 | `Popup/PopupController.swift` | the history window: list, keys, clicks, search, delete, the paste sequence |
 | `Popup/PopupPanel.swift` | the borderless panel which takes keys without activating the app |
@@ -134,6 +135,10 @@ Versions (rows with `parent_id`), made by the editor:
 - Retention: after every add the least recently used rows above `Config.itemLimit` are deleted (0 = unlimited).
 - Rollback journal, not WAL, so the history is a single file. File mode `0600`. `secure_delete = ON`.
 - A missing file is an error, never silently recreated. A SQLite file of another app is refused.
+- A file which the group or other users may open (mode with any of `077`) is refused too, before anything is
+  read, and so are the files SQLite keeps next to it (`DatabasePermissions` in `Database.swift`). Checked at
+  every opening and at every copy. The app never changes the mode without being asked: it shows
+  `DatabasePermissionsWindow` with the files, the `chmod 600` command and a button which runs the same.
 - Search uses the SQL function `contains_text` because `LIKE` ignores case only for ASCII.
 - **Schema change = a new `registerMigration("v4")`**. Never edit `v1`, `v2` or `v3`: users have files created by them.
 - Table `tokens (hash PRIMARY KEY, item_id REFERENCES items ON DELETE CASCADE)`, migration `v3`: which item a

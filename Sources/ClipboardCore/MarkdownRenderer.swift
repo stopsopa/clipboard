@@ -14,7 +14,9 @@ public enum MarkdownRenderer {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true, interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: String(source.prefix(maxLength)), options: options)
+        // Cut once, also for the plain text which is shown when the parser gives up.
+        let source = String(source.prefix(maxLength))
+        guard let parsed = try? AttributedString(markdown: source, options: options)
         else {
             return NSAttributedString(string: source, attributes: [
                 .font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: NSColor.labelColor,

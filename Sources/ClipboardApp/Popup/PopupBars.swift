@@ -240,7 +240,7 @@ struct BottomBar: View {
             .help("Open the homepage: \(Self.homepage.absoluteString)")
             .accessibilityLabel("GitHub homepage")
             Text(Self.version).foregroundStyle(.secondary).fixedSize()
-            if let message = model.databaseError ?? model.settingsError ?? state.notice {
+            if let message = model.databaseError ?? model.settingsError ?? state.notice ?? model.captureNotice {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .lineLimit(1)

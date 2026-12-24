@@ -64,6 +64,20 @@ import Testing
         #expect(throws: TransformFailure.self) { try run([Transformer(label: "x", path: "/nope.sh")]) }
     }
 
+    /// A script which runs out of time is stopped together with what it started.
+    @Test func timeLimitStopsTheChildrenToo() throws {
+        let note = NSTemporaryDirectory() + "clipboard-tests/\(UUID().uuidString).pid"
+        // The child keeps stdout, which holds the runner until the time limit.
+        var step = try script("sleep 30 & echo $! > '\(note)'; printf x")
+        step.timeout = 0.3
+        #expect(throws: TransformFailure.self) { try run([step]) }
+        let pid = try #require(pid_t(String(contentsOfFile: note, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        // Gone at once after SIGTERM; a moment for the system to take it away.
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
     @Test func largeInput() throws {
         let text = ClipContent(text: String(repeating: "0123456789abcdef", count: 20 * 65536))
         #expect(try run([script("cat")], text) == text)

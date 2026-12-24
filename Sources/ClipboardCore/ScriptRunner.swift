@@ -25,38 +25,36 @@ public enum ScriptRunner {
             throw ScriptFailure(reason: "script not found: \(path)", exitCode: nil, stderr: "")
         }
 
-        let process = Process()
-        if runsDirectly(path) {
-            process.executableURL = URL(fileURLWithPath: path)
-        } else {
-            process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [path]
-        }
-        process.currentDirectoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
-        process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
-
-        let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-        process.standardInput = stdin
-        process.standardOutput = stdout
-        process.standardError = stderr
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-
+        // Started with posix_spawn and not with `Process`: only so the script can lead its own
+        // process group, which lets a time limit stop the script together with everything it
+        // started (see `spawn` and `kill`).
+        let child: Child
         do {
-            try process.run()
-        } catch {
-            throw ScriptFailure(
-                reason: "cannot start: \(error.localizedDescription)", exitCode: nil, stderr: "")
+            child = try spawn(
+                runsDirectly(path) ? [path] : ["/bin/bash", path],
+                environment: ProcessInfo.processInfo.environment.merging(environment) { $1 },
+                directory: (path as NSString).deletingLastPathComponent)
+        } catch let error as SpawnFailure {
+            throw ScriptFailure(reason: "cannot start: \(error.message)", exitCode: nil, stderr: "")
+        }
+
+        let exited = DispatchSemaphore(value: 0)
+        let status = ExitStatus()
+        Thread.detachNewThread {
+            var raw: Int32 = 0
+            while waitpid(child.pid, &raw, 0) < 0 && errno == EINTR {}
+            status.set(raw)
+            exited.signal()
         }
 
         // All three pipes are served at once; otherwise a full pipe would block the script.
         let output = Collector(limit: maxOutput), errors = Collector(limit: maxStderr)
         let readers = DispatchGroup()
-        Thread.detachNewThread { feed(input, to: stdin.fileHandleForWriting) }
-        for (pipe, collector, closesWhenFull) in [(stdout, output, true), (stderr, errors, false)] {
+        Thread.detachNewThread { feed(input, to: child.stdin) }
+        for (descriptor, collector, closesWhenFull) in [(child.stdout, output, true), (child.stderr, errors, false)] {
             readers.enter()
             Thread.detachNewThread {
-                drain(pipe.fileHandleForReading, into: collector, stopWhenFull: closesWhenFull)
+                drain(descriptor, into: collector, stopWhenFull: closesWhenFull)
                 readers.leave()
             }
         }
@@ -66,20 +64,87 @@ public enum ScriptRunner {
             // A background child can keep stdout open after the script itself has ended.
             || readers.wait(timeout: max(deadline, .now() + 0.2)) == .timedOut
         if timedOut {
-            kill(process)
+            kill(group: child.pid)
             throw ScriptFailure(
                 reason: "timed out after \(timeout.formatted()) s", exitCode: nil, stderr: errors.text)
         }
         if output.overflowed {
             throw ScriptFailure(reason: "output is too large", exitCode: nil, stderr: errors.text)
         }
-        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-            let code = process.terminationStatus
-            let reason = process.terminationReason == .exit
-                ? "exit code \(code)" : "killed by signal \(code)"
+        let (code, byExit) = status.value
+        guard byExit, code == 0 else {
+            let reason = byExit ? "exit code \(code)" : "killed by signal \(code)"
             throw ScriptFailure(reason: reason, exitCode: code, stderr: errors.text)
         }
         return output.data
+    }
+
+    /// A started script: its process and the ends of its three pipes which this app holds.
+    private struct Child {
+        let pid: pid_t
+        let stdin: Int32
+        let stdout: Int32
+        let stderr: Int32
+    }
+
+    private struct SpawnFailure: Error {
+        let message: String
+
+        init(_ code: Int32) { message = String(cString: strerror(code)) }
+    }
+
+    /// Starts `arguments` in `directory` with pipes on stdin, stdout and stderr.
+    /// The process becomes the leader of a new process group, so a signal to the group
+    /// reaches everything the script starts. It gets no other open file of this app, and
+    /// the default handling of every signal.
+    private static func spawn(
+        _ arguments: [String], environment: [String: String], directory: String
+    ) throws -> Child {
+        // Each pipe: [the end which reads, the end which writes].
+        var input: [Int32] = [-1, -1], output: [Int32] = [-1, -1], errors: [Int32] = [-1, -1]
+        func closeAll() { for descriptor in input + output + errors where descriptor >= 0 { close(descriptor) } }
+        guard pipe(&input) == 0, pipe(&output) == 0, pipe(&errors) == 0 else {
+            let code = errno
+            closeAll()
+            throw SpawnFailure(code)
+        }
+
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, input[0], 0)
+        posix_spawn_file_actions_adddup2(&actions, output[1], 1)
+        posix_spawn_file_actions_adddup2(&actions, errors[1], 2)
+        posix_spawn_file_actions_addchdir_np(&actions, directory)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        var noSignals = sigset_t(), allSignals = sigset_t()
+        sigemptyset(&noSignals)
+        sigfillset(&allSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        posix_spawnattr_setsigdefault(&attributes, &allSignals)
+        // Group 0 = a new group with the id of the process.
+        posix_spawnattr_setpgroup(&attributes, 0)
+        posix_spawnattr_setflags(&attributes, Int16(
+            POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { for pointer in argv + envp { free(pointer) } }
+
+        var pid: pid_t = 0
+        let code = posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp)
+        guard code == 0 else {
+            closeAll()
+            throw SpawnFailure(code)
+        }
+        // The ends of the script are its own now. Kept open here, a pipe would never end.
+        close(input[0])
+        close(output[1])
+        close(errors[1])
+        return Child(pid: pid, stdin: input[1], stdout: output[0], stderr: errors[0])
     }
 
     /// Executable files with a shebang, and binaries, run directly. Anything else goes to bash.
@@ -91,37 +156,55 @@ public enum ScriptRunner {
         return head.starts(with: Data("#!".utf8)) || machO.contains(Array(head))
     }
 
-    private static func feed(_ input: Data, to handle: FileHandle) {
-        let fd = handle.fileDescriptor
+    private static func feed(_ input: Data, to descriptor: Int32) {
         // Without this, a script that ignores stdin would kill the app with SIGPIPE.
-        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+        _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
         input.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
-                let written = write(fd, buffer.baseAddress! + offset, min(buffer.count - offset, 65536))
+                let written = write(descriptor, buffer.baseAddress! + offset, min(buffer.count - offset, 65536))
                 if written < 0 && errno == EINTR { continue }
                 if written <= 0 { break }
                 offset += written
             }
         }
-        try? handle.close()
+        close(descriptor)
     }
 
-    private static func drain(_ handle: FileHandle, into collector: Collector, stopWhenFull: Bool) {
-        while let chunk = try? handle.read(upToCount: 65536), !chunk.isEmpty {
-            if !collector.append(chunk) && stopWhenFull { break }
+    private static func drain(_ descriptor: Int32, into collector: Collector, stopWhenFull: Bool) {
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let count = read(descriptor, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            if count <= 0 { break }
+            if !collector.append(Data(buffer[..<count])) && stopWhenFull { break }
         }
-        try? handle.close()
+        close(descriptor)
     }
 
-    private static func kill(_ process: Process) {
-        let pid = process.processIdentifier
-        // Include the script's children when it has its own process group.
-        let target = getpgid(pid) == pid ? -pid : pid
-        Darwin.kill(target, SIGTERM)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
-            if process.isRunning { Darwin.kill(target, SIGKILL) }
-        }
+    /// Stops the script and everything it started: the script leads its own process group
+    /// (see `spawn`), and a negative id sends the signal to the whole group. Also to a
+    /// child which outlived the script and still holds its stdout.
+    private static func kill(group pid: pid_t) {
+        Darwin.kill(-pid, SIGTERM)
+        // For those which ignore SIGTERM. Nothing happens when the group is gone already.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { Darwin.kill(-pid, SIGKILL) }
+    }
+}
+
+/// How the script ended, written by the thread which waits for it.
+private final class ExitStatus: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raw: Int32 = 0
+
+    func set(_ status: Int32) { lock.withLock { raw = status } }
+
+    /// The exit code when the script ended by itself (`byExit`), else the number of the
+    /// signal which ended it. The same reading as the macros WIFEXITED and WEXITSTATUS of C.
+    var value: (code: Int32, byExit: Bool) {
+        let status = lock.withLock { raw }
+        let signal = status & 0x7f
+        return signal == 0 ? ((status >> 8) & 0xff, true) : (signal, false)
     }
 }
 

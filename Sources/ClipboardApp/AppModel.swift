@@ -50,12 +50,29 @@ struct Config: Codable, Equatable {
 
     /// Takes the settings read from the file. Scripts keep their identity by position, so that
     /// a list on screen doesn't lose its selection when only a value has changed.
-    mutating func apply(_ file: SettingsFile) throws {
-        guard let open = Shortcut(text: file.openShortcut), open.isUsable else {
-            throw SettingsFile.ParseError(line: 0, message: "open_shortcut \"\(file.openShortcut)\" is not a usable shortcut")
+    ///
+    /// Returns the names of the shortcuts which were not taken over, because their key does
+    /// not exist on the keyboard layout in use (a file written with another layout). Those
+    /// keep the shortcut they have; everything else of the file is taken over.
+    @discardableResult
+    mutating func apply(_ file: SettingsFile) throws -> [String] {
+        var skipped: [String] = []
+        func shortcut(_ text: String, _ name: String, current: Shortcut) throws -> Shortcut {
+            let unusable = SettingsFile.ParseError(line: 0, message: "\(name) \"\(text)\" is not a usable shortcut")
+            guard let parts = Shortcut.parts(of: text) else { throw unusable }
+            guard let keyCode = KeyboardLayout.keyCode(named: parts.key) else {
+                skipped.append(name)
+                return current
+            }
+            let shortcut = Shortcut(keyCode: Int(keyCode), modifiers: parts.modifiers)
+            guard shortcut.isUsable else { throw unusable }
+            return shortcut
         }
-        guard let search = Shortcut(text: file.searchShortcut), search.isUsable else {
-            throw SettingsFile.ParseError(line: 0, message: "search_shortcut \"\(file.searchShortcut)\" is not a usable shortcut")
+        let open = try shortcut(file.openShortcut, "open_shortcut", current: openShortcut)
+        let search = try shortcut(file.searchShortcut, "search_shortcut", current: searchShortcut)
+        // The open shortcut works in every app, so the same keys would never reach the search.
+        guard open != search else {
+            throw SettingsFile.ParseError(line: 0, message: "open_shortcut and search_shortcut must differ")
         }
         databasePath = file.database
         itemLimit = file.maxItems
@@ -74,6 +91,7 @@ struct Config: Codable, Equatable {
             if index < old.count { script.id = old[index].id }
             return script
         }
+        return skipped
     }
 
     /// Keys missing in the saved JSON (added by a newer version) keep their defaults.
@@ -103,6 +121,7 @@ struct Config: Codable, Equatable {
         didSet {
             guard config != oldValue else { return }
             config.save()
+            dropChangedKeptShortcuts()
             writeSettingsFileSoon()
             if config.watchSettingsFile != oldValue.watchSettingsFile { applyWatching() }
             onConfigChange?(oldValue)
@@ -120,6 +139,21 @@ struct Config: Codable, Equatable {
     @Published private(set) var settingsError: String?
     /// The text of the file as this app last saw it, to notice a change made by somebody else.
     private var settingsText: String?
+    /// Shortcuts of the file whose key the keyboard layout in use doesn't have: the text of
+    /// the file and the shortcut which stays in use for it. While that shortcut is not changed
+    /// in Settings the file keeps its text, otherwise a short visit to another layout would
+    /// change the file for good.
+    private var keptShortcuts: [String: (text: String, kept: Shortcut)] = [:]
+    /// What the user should know about the settings file although it was taken over.
+    @Published private(set) var settingsWarning: String?
+
+    /// A kept shortcut which was changed in Settings since: the new one goes to the file.
+    private func dropChangedKeptShortcuts() {
+        guard !keptShortcuts.isEmpty else { return }
+        if keptShortcuts["open_shortcut"]?.kept != config.openShortcut { keptShortcuts["open_shortcut"] = nil }
+        if keptShortcuts["search_shortcut"]?.kept != config.searchShortcut { keptShortcuts["search_shortcut"] = nil }
+        if keptShortcuts.isEmpty { settingsWarning = nil }
+    }
     /// What happened to the settings file, newest last, shown in Settings.
     @Published private(set) var settingsLog: [String] = []
     private lazy var settingsWatcher = FileWatcher(path: Self.settingsPath) { [weak self] in
@@ -168,11 +202,25 @@ struct Config: Codable, Equatable {
         settingsText = text
         do {
             var new = config
-            try new.apply(SettingsFile.parse(text, defaults: Config().settingsFile, home: NSHomeDirectory()))
+            let file = try SettingsFile.parse(text, defaults: Config().settingsFile, home: NSHomeDirectory())
+            let skipped = try new.apply(file)
             settingsError = nil
+            keptShortcuts = [:]
+            var warnings: [String] = []
+            for name in skipped {
+                let (written, kept) = name == "open_shortcut"
+                    ? (file.openShortcut, new.openShortcut) : (file.searchShortcut, new.searchShortcut)
+                keptShortcuts[name] = (written, kept)
+                let warning = "\(name) \"\(written)\": no key of the current keyboard layout types it, "
+                    + "\(kept.label) stays in use"
+                warnings.append(warning)
+                logSettings("\(reason): \(warning)")
+            }
             let old = config
             logSettings("\(reason): " + (old == new ? "read, no setting differs" : "read, \(Self.differences(old, new))"))
             config = new
+            // After `config`, whose change drops the kept shortcuts which no longer hold.
+            settingsWarning = warnings.isEmpty ? nil : "Settings file, " + warnings.joined(separator: "; ")
             if old.databasePath != new.databasePath { openDatabase(at: new.databasePath) }
             else if old.itemLimit != new.itemLimit { applyLimit() }
             // Brings back missing keys and the comments, also when no value has changed.
@@ -227,12 +275,18 @@ struct Config: Codable, Equatable {
         pendingSettingsWrite?.cancel()
         pendingSettingsWrite = nil
         guard settingsError == nil else { return }
-        let text = config.settingsFile.render(defaults: Config().settingsFile, home: NSHomeDirectory())
+        var file = config.settingsFile
+        if let kept = keptShortcuts["open_shortcut"] { file.openShortcut = kept.text }
+        if let kept = keptShortcuts["search_shortcut"] { file.searchShortcut = kept.text }
+        let text = file.render(defaults: Config().settingsFile, home: NSHomeDirectory())
         guard text != settingsText else { return }
         let url = URL(fileURLWithPath: Self.settingsPath)
         do {
+            // Private when this app creates it: the file names scripts which the app runs.
+            // A folder which exists already keeps the permissions its owner gave it.
             try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
             try text.write(to: url, atomically: true, encoding: .utf8)
             settingsText = text
             logSettings("written by the app")
@@ -245,10 +299,16 @@ struct Config: Codable, Equatable {
     /// The history file named in the settings file. One which doesn't exist is created:
     /// the user wrote that path on purpose.
     private func openDatabase(at path: String) {
+        open(path, create: !FileManager.default.fileExists(atPath: path))
+    }
+
+    private func open(_ path: String, create: Bool) {
         do {
-            store = try ItemStore(path: path, create: !FileManager.default.fileExists(atPath: path))
+            store = try ItemStore(path: path, create: create)
             config.databaseCreated = true
             databaseError = nil
+            permissionProblem = nil
+            databaseMissing = false
             applyLimit()
         } catch {
             databaseFailed(error)
@@ -257,9 +317,15 @@ struct Config: Codable, Equatable {
     }
     @Published private(set) var store: ItemStore?
     @Published private(set) var databaseError: String?
+    /// The history file which was not opened because other users can read it (see
+    /// `DatabasePermissions`), nil when there is none. DatabasePermissionsWindow shows it.
+    @Published private(set) var permissionProblem: String?
     @Published private(set) var failures: [TransformFailure] = []
     @Published var hasUnseenFailure = false
     @Published var shortcutWarning: String?
+    /// Why the last copy was not saved (it was too large), nil when it was. Shown in the
+    /// bottom bar of the history window, otherwise a missing item would look like a bug.
+    @Published var captureNotice: String?
 
     var onConfigChange: ((_ old: Config) -> Void)?
     var onHistoryChange: (() -> Void)?
@@ -270,25 +336,44 @@ struct Config: Codable, Equatable {
         TransformPipeline(transformers: config.transformers, searchPath: config.scriptPath)
     }
 
+    /// Opens the history file of the settings. A missing file is created only the very
+    /// first time (see `Database.open`).
     func openDatabase() {
-        do {
-            store = try ItemStore(path: config.databasePath, create: !config.databaseCreated)
-            config.databaseCreated = true
-            databaseError = nil
-            applyLimit()
-        } catch {
-            databaseFailed(error)
-        }
-        onHistoryChange?()
+        // Open already: at the start, when the settings file named another path (`init`
+        // opened that one), the app delegate asks a second time.
+        if store?.path == config.databasePath && databaseError == nil { return }
+        open(config.databasePath, create: !config.databaseCreated)
+    }
+
+    /// The history file was gone (a disk which is not mounted, a folder which was moved).
+    /// The clipboard monitor then tries again by itself when the file is back.
+    private(set) var databaseMissing = false
+
+    /// Called at every copy while no history file is open: opens the file again when it had
+    /// gone missing and is back. True when it is open now.
+    func reopenMissingDatabase() -> Bool {
+        guard store == nil, databaseMissing,
+              FileManager.default.fileExists(atPath: config.databasePath) else { return store != nil }
+        openDatabase()
+        return store != nil
     }
 
     /// Moves to another file. The current one stays in use if this fails.
     func switchDatabase(to path: String, copyHistory: Bool) throws {
         let exists = FileManager.default.fileExists(atPath: path)
-        let new = try ItemStore(path: path, create: !exists)
+        let new: ItemStore
+        do {
+            new = try ItemStore(path: path, create: !exists)
+        } catch {
+            // The window which explains the permissions is shown for this file too.
+            if case StoreError.unsafePermissions = error { permissionProblem = path }
+            throw error
+        }
         if copyHistory && !exists { try store?.copyAll(to: new) }
         store = new
         databaseError = nil
+        permissionProblem = nil
+        databaseMissing = false
         config.databasePath = path
         config.databaseCreated = true
         onHistoryChange?()
@@ -297,6 +382,24 @@ struct Config: Codable, Equatable {
     func databaseFailed(_ error: Error) {
         store = nil
         databaseError = error.localizedDescription
+        if case StoreError.unsafePermissions(let path, _, _) = error { permissionProblem = path }
+        if case StoreError.fileMissing = error { databaseMissing = true } else { databaseMissing = false }
+    }
+
+    /// Tries the refused history file again, after its permissions were changed. Returns
+    /// what went wrong, nil when the file is open now.
+    func openRefusedDatabase() -> String? {
+        guard let path = permissionProblem else { return nil }
+        if path == config.databasePath {
+            openDatabase()
+            return databaseError
+        }
+        do {
+            try switchDatabase(to: path, copyHistory: false)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     func applyLimit() {
