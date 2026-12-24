@@ -36,6 +36,10 @@ Requires macOS 15.4+ (first version with `NSPasteboard.accessBehavior`), Apple s
 
 Without xx: `swift test`, `/bin/bash scripts/build-app.sh`, `open dist/Clipboard.app`.
 
+Only one Clipboard runs at a time (`main.swift`): a second one with the same bundle id shows the Settings of the
+running one and quits. `swift run` has no bundle id and is never stopped. To run a build next to the installed
+app on purpose: `CLIPBOARD_ALLOW_SECOND=1 dist/Clipboard.app/Contents/MacOS/ClipboardApp`.
+
 ## Layout
 
 ```
@@ -43,6 +47,7 @@ Package.swift               SwiftPM, Swift 5 language mode, two dependencies: GR
 Sources/ClipboardCore/      library without UI, everything here is unit tested
 Sources/ClipboardApp/       the app: AppKit for the popup, SwiftUI for Settings and the bars of the popup
 Tests/ClipboardCoreTests/   swift-testing (import Testing), not XCTest
+Tests/ClipboardAppTests/    the same, for the parts of the app which are plain calculation (no window needed)
 Resources/                  Info.plist, AppIcon.icns, icons/ (svg, tracked in ai.md)
 scripts/                    build-app.sh, package-app.sh, make-icon.swift
 examples/transformers/      sample scripts: trim.sh, uppercase.sh, fail.sh
@@ -61,7 +66,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `ItemStore.swift` | the history: add, list, content, delete, markPasted, trim, copyAll. Thread safe |
 | `DatabaseFileName.swift` | keeps exactly one extension (`.sqlite`, `.sqlite3`, `.db`) in the name of a new file |
 | `MimeRule.swift` | include / exclude glob patterns for MIME types |
-| `ScriptRunner.swift` | runs one script: stdin in, stdout out, timeout, limits |
+| `ScriptRunner.swift` | runs one script: stdin in, stdout out, timeout, limits. Started with `posix_spawn` in its own process group, so the time limit stops its children too |
 | `TransformPipeline.swift` | `Transformer` (the config of one script) and the chain of them |
 | `SettingsFile.swift` | text of `~/.clipboard/config.yaml`: writes it with comments, reads it back, reports errors with their line |
 | `ImageCodec.swift` | `ImageFormat` (avif, jpeg, png, webp), decode, scale, encode |
@@ -339,6 +344,8 @@ Logic which can live without UI goes to `ClipboardCore` with a test. The app tar
 
 - `swift test`: the store with versions and the upgrade of an old database, type detection, MIME rules, the
   script runner and the pipeline, the image codec, flattening of shapes, crop math, the `cpavif_` token, colour notations.
+- Also `swift test`, target `ClipboardAppTests`: texts of shortcuts, `Config.apply`, the sections of a row,
+  preview lines and row heights, `ResizeGrip.resize`, `PreviewPanel.area`.
 - The UI has no automated tests. It was checked by building a throwaway copy of the app whose `main.swift` fills
   a temporary database, drives `PopupController` with synthetic key and mouse events and saves snapshots with
   `cacheDisplay`. If you do that: make the test window unable to take the keyboard (`canBecomeKey` false,
