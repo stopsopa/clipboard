@@ -55,3 +55,83 @@ only in `showOverlays()`. When `SCShareableContent` fails, `stop()` runs before 
 The fix: `cursorPushed` remembers the push, `stop()` pops only then.
 
 Checked: build passes.
+
+## 1.5 The limit field in Settings can show an old value (low)
+
+Fixed 2026-12-24. Not tried in the running app.
+
+The finding: in `GeneralTab` (`BasicTabs.swift`) `limit` was copied from the config only in
+`onAppear`. A change of `max_items` in `config.yaml` while the tab was open left the old
+number in the field, and "Apply" would have written it back.
+
+The fix: `.onChange(of: model.config.itemLimit) { _, new in limit = new }` next to the
+`.onAppear`. It also replaces a number which is typed but not applied yet, when the file
+changes at that moment: the file wins everywhere else too.
+
+Checked: build passes.
+
+## 3. Performance (all five findings)
+
+Fixed 2026-12-24. **Not tried in the running app**: the build and the tests pass, but the
+behaviour of the list, the search and the editor on screen was not looked at. To try, with a
+history above 500 items: scroll to the end of the list (it must grow), type in the search
+field, delete an item far down, open versions far down, save a large image in the editor.
+
+### 3.1 `ItemStore.list` had no limit
+
+The finding: every opening of the popup loaded every row with up to 4000 characters, and
+the table asked for the height of each.
+
+The fix:
+
+- `ItemStore.list` has a `limit` parameter (nil = all) and `ItemStore.count(search:type:)`
+  gives the number of all items for the same search and kinds.
+- `PopupController` reads the history in pieces of `pageSize` = 500 top-level items. The
+  first piece when the window opens, the next one when the list is scrolled close to its
+  end (`scrolled`, `loadMore`), keeping the selection and the place of the scrolling.
+- Going back to the top of the list (opening, a new search, another sort order) goes back
+  to the first piece.
+- The number in the bottom bar is still the number of all items, not of the shown ones.
+- Test: `limitGivesTheFirstItemsAndCountAllOfThem`.
+
+What changes for the user: nothing with up to 500 items. Above that, the list grows while
+scrolling. The keys ↓ and ↑ reach the rest the same way, as the selection scrolls the list.
+
+### 3.2 Search ran on the main thread at every keystroke
+
+The finding: a full scan with a Swift function over the complete text of every item, at
+every key, on the main thread.
+
+The fix: `searchSoon` waits 150 ms after the last key, `search` then reads the database off
+the main thread. `listGeneration` changes with every reading of the list, so a result which
+arrives after a newer reading has started is dropped. FTS5 was not needed for this.
+
+### 3.3 Preview and editor save worked on the main thread
+
+The finding: `PopupController.showPreview` loaded a whole image out of the database, and
+`EditorModel.export` encoded it, both on the main thread.
+
+The fix:
+
+- `showPreview` reads the content off the main thread. `previewRequest` changes with every
+  preview asked for or closed (`closePreview`), so content which arrives late is dropped.
+- `EditorModel.export(_:)` encodes off the main thread and hands the result to a closure.
+  While it runs, `saving` disables the Save button and shows a spinner. A window closed
+  meanwhile saves nothing.
+
+### 3.4 Typing in Settings wrote `config.yaml` at every keystroke
+
+The fix: `AppModel.writeSettingsFileSoon` writes 0.5 s after the last change.
+`flushSettingsFile`, called from `applicationWillTerminate`, writes a change which still
+waits when the app quits: the file wins over the saved settings at the next start, so a
+change which never reached it would be lost. UserDefaults is still written at once.
+
+Left as it is: an app which is killed or crashes within that half second loses the last
+change of the settings.
+
+### 3.5 The plain text preview had no length limit
+
+The fix: `PreviewPanel.plain` cuts the text of the "Text" tab at `MarkdownRenderer.maxLength`
+(300 000), with a last line which says that the text is longer. Pasting gives the whole text.
+
+Checked for all five: build passes, 51 tests pass.
