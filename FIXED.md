@@ -252,6 +252,81 @@ The fix, `quitWhenAlreadyRunning` in `main.swift`, before anything else:
 
 What it costs: starting the app while it runs takes up to 1.5 seconds until Settings shows.
 
+## 2.5 Text wins over an image on the pasteboard
+
+**Abandoned** 2026-12-24: tried by the owner of the project and not confirmed, no code was
+changed. `osascript -e 'clipboard info'` after copying an image showed pictures only and no
+text:
+
+```
+JPEG picture, 28442, «class AVIF», 18175, «class 8BPS», 172181, GIF picture, 33867,
+«class jp2 », 51612, TIFF picture, 772006, «class PNGf», 106756, «class BMP », 771894,
+«class TPIC», 167274
+```
+
+So the image is saved as an image. The suspicion and the way to try it stay below, for the
+case that an app turns up which does put a text next to a copied image.
+
+`TypeDetector.read` (`Sources/ClipboardCore/TypeDetector.swift`): when a copy has both a text
+and a picture, the text is saved and the picture is dropped. That is right for Excel, which
+puts a picture of the cells next to their text. The suspicion: some apps put a text (the
+address or the name of the image) next to an image copied with "Copy Image", and then the
+history gets a line of text where a picture was expected. Not confirmed, no app is known to
+do it.
+
+### How to reproduce
+
+Clipboard must be running. For each app of the list below:
+
+1. Copy an image in that app, the way the list says.
+2. Right after it, before copying anything else, run this in Terminal. It prints what the
+   app has put on the clipboard, each kind with its size:
+
+   ```sh
+   osascript -e 'clipboard info'
+   ```
+
+   A picture shows as `«class PNGf»`, `TIFF picture`, `JPEG picture` or `«class jp2 »`.
+   A text shows as `string`, `Unicode text` or `«class utf8»`.
+
+3. Open the history window and look at the newest item.
+
+| App | How to copy |
+| --- | --- |
+| Safari | right click on an image of a page > Copy Image |
+| Chrome | right click on an image > Copy Image |
+| Firefox | right click on an image > Copy Image |
+| Figma | select a frame > right click > Copy/Paste as > Copy as PNG (⇧⌘C) |
+| Preview | open an image, drag a selection, ⌘C |
+| screenshot | ⌃⇧⌘4 and drag (goes to the clipboard) |
+
+How to read the result:
+
+| `clipboard info` shows | newest item in the history | meaning |
+| --- | --- | --- |
+| a picture, no text | a thumbnail | fine, this app is not affected |
+| a picture and a text | a line of text (an address, a name) | **confirmed** for this app |
+| a picture and a text | a thumbnail | not possible with the code as it is; tell me |
+
+For a confirmed app also run `pbpaste`, which prints the text that was saved instead of the
+picture. The fix needs to know what that text looks like (an address, a file name, something
+else).
+
+What must stay as it is, so try it too: copy a few cells in Excel or Numbers. `clipboard
+info` shows a picture and a text, and the history must get the text of the cells.
+
+### Fix, only for apps which were confirmed
+
+In `TypeDetector.read`:
+
+- When the pasteboard has an image type and a text: the image wins if the text is one line
+  and is a URL (`URL(string:)` with a scheme) or looks like a file name with an image
+  extension. Any other text wins as today, which keeps Excel and Numbers right.
+- Test next to `textWinsOverImage` with both cases.
+
+Known cost of that rule: one cell which holds only an address, copied in Excel, would be
+saved as the picture of the cell. That is why it is not built before a real app needs it.
+
 ## 2.6 No size limit for copied content
 
 Fixed 2026-12-24. Not tried in the running app.
