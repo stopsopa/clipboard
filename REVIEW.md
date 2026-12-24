@@ -34,12 +34,17 @@ and a rendering which cannot trap.
 
 ### 1.2 Esc in the text tool of the editor probably closes the window (medium, verify)
 
+**Fixed in code, not tried in the running app**: `CanvasView` takes Esc of the text field
+itself (`control(_:textView:doCommandBy:)`) and gives up the typed text.
+
 `EditorWindow.swift:11` turns every `cancelOperation` into `performClose`. While the text
 field of the canvas (`CanvasView.swift:337`) has the keyboard, Esc is not handled by
 `CanvasView.keyDown` but travels up to the window. Expected: Esc ends the text. Suspected:
 it asks "Close without saving?" or closes the editor.
 
 ### 1.3 Unbalanced `NSCursor.pop()` in the colour picker (low)
+
+**Fixed**: `cursorPushed` remembers the push, `stop()` pops only then.
 
 `ScreenColorPicker.swift:87` pops in every `stop()`, but the push happens only in
 `showOverlays()` (`:101`). When `SCShareableContent` fails, `stop()` runs before any push.
@@ -50,11 +55,29 @@ Fix: remember whether the cursor was pushed.
 `DeleteButton.swift:69`: `accessibilityPerformPress` deletes at once, the mouse needs two
 clicks. An image with versions is lost with one VoiceOver press.
 
+Fix (not applied), about 6 lines in `DeleteButton.swift`:
+
+- `accessibilityPerformPress` does what `mouseUp` does: the first press sets
+  `state = .confirming`, the second one calls `onDelete`.
+- The accessibility label follows the state, so VoiceOver reads the question after the first
+  press ("Delete?" or "Delete with 3 versions?") and "Delete" again after `reset()`.
+- `mouseExited` never comes for VoiceOver, so the state would stay at the question. The
+  `reset()` in `ItemCell.configure` already covers the reuse of the row.
+
 ### 1.5 The limit field in Settings can show an old value (low)
 
 `BasicTabs.swift:61,153`: `limit` is copied from the config only in `onAppear`. A change of
 `max_items` in `config.yaml` while the tab is open leaves the old number in the field, and
 "Apply" would write it back.
+
+Fix (not applied), one line in `GeneralTab` next to the existing `.onAppear`:
+
+```swift
+.onChange(of: model.config.itemLimit) { _, new in limit = new }
+```
+
+It also replaces a number which is typed but not applied yet, when the file changes at that
+moment. Acceptable: the file wins everywhere else too.
 
 ## 2. Robustness and edge cases
 
@@ -141,10 +164,71 @@ Possible additions:
 - The `E` key for the editor (`PopupController.swift:351`) is the physical key, so on Dvorak
   it is another letter. `KeyboardLayout` could translate it as it does for ⌘V.
 
-## Suggested order
+## Fix plan
 
-1. 1.1 (crash loop from one line of the settings file).
-2. Verify 1.2 and the Safari/Figma case of section 2.
-3. 1.3 to 1.5, they are a few lines each.
-4. Search debounce and a row limit, if unlimited history is a real use case.
-5. Tests for the pure parts of the app target.
+In the order to do it. Done so far: 1.1, 1.2 (not tried in the running app), 1.3.
+Everything below is a plan, none of it is applied.
+
+### Step 1: try in the running app, then decide
+
+| What | How to try | Fix when confirmed |
+| --- | --- | --- |
+| 1.2 Esc in the text tool | editor, text tool, type, Esc | already in the code; expected: the text is dropped, the window stays |
+| "Copy Image" in Safari and Figma | copy an image in each, look at the new item | `TypeDetector.read`: the image wins when the text is a single URL or file name |
+
+### Step 2: small bugs, a few lines each
+
+| What | Fix |
+| --- | --- |
+| 1.4 delete for VoiceOver | see 1.4 |
+| 1.5 limit field | see 1.5 |
+| same open and search shortcut | refuse in `ShortcutRecorder` and in `Config.apply`, with a message |
+| `MarkdownRenderer` fallback | return the cut text, not the whole one |
+| `SettingsFile.quoted` | escape `\r`, read it back in `scalar`, add a test |
+| `CropMath.drag` | keep `minSide` after the `fit` scaling, add a test |
+| `scripts/test-ci.sh` | `IFS=` instead of `IFS="\n"` |
+| `event.keyCode == 53` | `kVK_Escape` |
+| list of saved types in Transformers | add `text/x-color` |
+| two `openDatabase` functions | one function with a `create` parameter |
+| database opened twice at start | skip the second opening when the store is open for that path |
+| `E` key on other layouts | translate through `KeyboardLayout`, as for ⌘V |
+
+### Step 3: robustness
+
+| What | Fix |
+| --- | --- |
+| shortcuts depend on the layout | an unknown key in `config.yaml` keeps the old shortcut and writes a line to the settings log, the rest of the file is taken over |
+| lost database file | `PasteboardMonitor.check`: when the store is nil and the file exists again, call `openDatabase()` |
+| two instances | at start: another process with the same bundle id is running, activate it and quit |
+| size of copied content | skip pasteboard content above a limit (text and image), the same 100 MB as for files |
+| `ScriptRunner.kill` | start the script in its own process group, so its children get the signal too |
+
+### Step 4: performance (matters only with unlimited history)
+
+| What | Fix |
+| --- | --- |
+| search at every keystroke | 150 ms debounce, the query off the main thread, late results dropped |
+| `ItemStore.list` without limit | `LIMIT`, more rows loaded on scrolling |
+| preview and editor export | load and encode off the main thread |
+| typing in Settings > Transformers | debounce the writing of `config.yaml` |
+| plain text preview | the same cut of the length as for Markdown |
+
+### Step 5: security
+
+| What | Fix |
+| --- | --- |
+| `~/.clipboard` | create with mode 0700 |
+| workflows | pin the actions to commit hashes |
+| apps which set no marker | new setting `ignore_apps` (bundle ids), a feature of its own |
+
+### Step 6: tests
+
+Move the pure parts (`Shortcut` text, `RowSection`, `ResizeGrip.resize`, `PreviewPanel.area`,
+`RowLayout.previewLines`) to where the tests reach them, and add tests.
+
+### Decisions needed before the code
+
+- Single instance guard: changes how a build from `dist/` runs beside the installed app.
+- `LIMIT` with loading on scroll: changes how the list behaves.
+- `ignore_apps`: a new feature.
+- The rule "image wins" of step 1, after it was tried.
