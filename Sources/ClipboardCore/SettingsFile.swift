@@ -62,6 +62,16 @@ public struct SettingsFile: Equatable, Sendable {
     public static let previewLinesRange = 1...20
     public static let thumbnailWidthRange = 40...1200
     public static let thumbnailHeightRange = 20...800
+    /// Longest time a script may get, in seconds. A limit is needed at all because a value
+    /// without one ("inf", "1e19") cannot be written back as a number and crashed the app.
+    public static let maxTimeout = 3600.0
+
+    /// A timeout which can be used and written: a value which is no number or not above 0
+    /// becomes the default of a script, one above the limit becomes the limit.
+    public static func validTimeout(_ seconds: Double) -> Double {
+        guard seconds.isFinite, seconds > 0 else { return Transformer().timeout }
+        return min(seconds, maxTimeout)
+    }
 
     // MARK: writing
 
@@ -139,7 +149,7 @@ public struct SettingsFile: Equatable, Sendable {
             #   run:      default: paste. values: paste (when pasting), copy (when copying, before saving)
             #   only_for: default: "" (all types). MIME patterns separated with commas, e.g. "text/*, image/png"
             #   except:   default: "" (none). MIME patterns as above, wins over only_for
-            #   timeout:  default: 5. Seconds, above 0
+            #   timeout:  default: 5. Seconds, above 0, up to \(Int(Self.maxTimeout))
             #   enabled:  default: true. values: true, false (the switch in the history window)
             # default: []
 
@@ -149,8 +159,9 @@ public struct SettingsFile: Equatable, Sendable {
         } else {
             text += "transformers:\n"
             for script in transformers {
-                let timeout = script.timeout == script.timeout.rounded()
-                    ? String(Int(script.timeout)) : String(script.timeout)
+                // Also values from older saved settings, which were not checked, must not trap here.
+                let seconds = Self.validTimeout(script.timeout)
+                let timeout = seconds == seconds.rounded() ? String(Int(seconds)) : String(seconds)
                 text += """
                       - label: \(quoted(script.label))
                         path: \(quoted(Self.abbreviate(script.path, home: home)))
@@ -259,8 +270,10 @@ public struct SettingsFile: Equatable, Sendable {
             case "only_for": script.include = MimeRule.parse(text)
             case "except": script.exclude = MimeRule.parse(text)
             case "timeout":
-                guard let seconds = Double(text), seconds > 0 else {
-                    throw ParseError(line: line, message: "timeout must be a number above 0")
+                // "inf" and "nan" are numbers for Double, the comparisons refuse both.
+                guard let seconds = Double(text), seconds > 0, seconds <= maxTimeout else {
+                    throw ParseError(
+                        line: line, message: "timeout must be a number above 0, up to \(Int(maxTimeout))")
                 }
                 script.timeout = seconds
             case "enabled": script.enabled = try boolean(text, key, line)

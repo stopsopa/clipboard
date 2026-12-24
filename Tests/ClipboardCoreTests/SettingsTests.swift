@@ -89,8 +89,23 @@ import Testing
         #expect(error("  theme: dark") == "line 1: this line must not be indented")
         #expect(error("transformers:\n  path: x") == "line 2: a script must start with \"- \"")
         #expect(error("transformers:\n  - run: later") == "line 2: run must be paste or copy")
-        #expect(error("transformers:\n  - timeout: 0") == "line 2: timeout must be a number above 0")
+        for timeout in ["0", "-1", "inf", "nan", "1e19", "1e400", "3601"] {
+            #expect(error("transformers:\n  - timeout: \(timeout)")
+                == "line 2: timeout must be a number above 0, up to 3600")
+        }
         #expect(error("transformers:\n  - colour: red") == "line 2: unknown setting \"colour\" of a script")
+    }
+
+    /// Such values came from the settings saved before the limit existed, and crashed the writing.
+    @Test func writesATimeoutWhichIsNoUsableNumber() throws {
+        for (timeout, written) in [(Double.infinity, 5.0), (.nan, 5), (-2, 5), (1e19, 3600), (2.5, 2.5), (3600, 3600)] {
+            var script = Transformer(label: "a", path: "/bin/cat")
+            script.timeout = timeout
+            var file = defaults
+            file.transformers = [script]
+            let read = try parse(file.render(defaults: defaults, home: home))
+            #expect(read.transformers[0].timeout == written)
+        }
     }
 
     @Test func homeFolder() {

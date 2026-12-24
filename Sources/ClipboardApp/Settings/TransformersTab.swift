@@ -99,7 +99,8 @@ private struct TransformerEditor: View {
             }
             TextField("Timeout in seconds", value: $transformer.timeout, format: .number)
                 .onChange(of: transformer.timeout) { _, value in
-                    if value <= 0 { transformer.timeout = 5 }
+                    let valid = SettingsFile.validTimeout(value)
+                    if valid != value { transformer.timeout = valid }
                 }
         }
         Section("Types") {
