@@ -68,6 +68,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `Annotations.swift` | `Annotation` (a shape drawn in the editor), `ShapeRenderer` (draw, flatten into pixels), `CropMath` |
 | `MarkdownRenderer.swift` | Markdown → styled text for the preview. Parsing is Foundation's `AttributedString(markdown:)`, no library; this adds fonts, indents, bullets, table columns |
 | `CpavifToken.swift` | image ⇄ `cpavif_...` text, with limits for decoding |
+| `ColorFormats.swift` | `ColorValue` (a picked colour, `#rrggbb`), `ColorFormats.all`: every notation a colour can be pasted in |
 
 ### ClipboardApp
 
@@ -87,11 +88,12 @@ around it (Info.plist, icon, version label) and signs it.
 | `Popup/DeleteButton.swift` | the "x" of a row with the "Delete?" confirmation |
 | `Popup/PreviewPanel.swift` | full text (tabs: Text / Markdown, the choice is `Config.previewMarkdown`) or large image, beside the popup |
 | `Popup/ResizeGrip.swift` | the handle in the bottom right corner |
-| `Popup/PasteMenu.swift` | `ImagePasteMode` and the menu asking how to paste an image |
+| `Popup/PasteMenu.swift` | `ImagePasteMode` and the menu asking how to paste an image or a colour (rows are plain texts) |
 | `Popup/VersionsButton.swift` | the "▸ 3" button of an image with versions |
 | `Editor/EditorModel.swift` | state of the editor: shapes, crop, undo, export settings, background encoding |
 | `Editor/CanvasView.swift` | the drawing area: mouse → shapes, moves, crop frame, text field |
 | `Editor/EditorWindow.swift` | the editor window, its toolbar and export controls (SwiftUI), Save |
+| `ScreenColorPicker.swift` | the colour picker: loupe at the mouse, overlay which takes the click, ScreenCaptureKit. Not `ColorPicker`: that name is SwiftUI's, used by the editor |
 | `FloatingImage.swift` | a small resizable window with a picture at the mouse, closed with x or Esc; never takes the keyboard |
 | `FileWatcher.swift` | reports changes of one file (in-place writes and replaced files), used for the settings file |
 | `SelectionWatcher.swift` | experimental: reads the selection of other apps to find a `cpavif_` text |
@@ -199,6 +201,23 @@ always starts at the first of `ImagePasteMode`:
 
 While the menu is open, `handleKey` gives every key to `handlePasteMenuKey`.
 
+### Colour picker
+
+The eyedropper in the top bar of the popup calls `ScreenColorPicker.start` (an unpinned popup closes first). A
+loupe follows the mouse with the pixels under it enlarged and the colour of the middle one; a click takes it,
+⎋ or a right click cancels. `AppDelegate.colorPicked` writes `#rrggbb` to the system clipboard (with the own
+marker) and saves it with mime `text/x-color` (`ColorValue.mime`), text always `#rrggbb` in sRGB. No schema
+change: the type is the `mime` column. As it is `text/*`, search and the "Text Only" filter include it.
+
+- The screen is read only between `start` and `stop`: a loop of `SCScreenshotManager.captureImage` for a square
+  of 15 x 15 pixels around the mouse, no stream. Windows of this app are left out of the capture.
+- Needs Screen Recording (`Permissions.screenCaptureAllowed`, row in Settings > Permissions, optional). Without
+  it the button asks macOS for it and opens that tab.
+- A colour row is one block in that colour (`ItemCell.drawContent`, height `RowLayout.colorHeight`).
+- Pasting a colour shows `PasteMenu` with the notations from `ColorFormats.all` (the first is the default). The
+  chosen text keeps the mime `text/x-color` through the on-paste scripts, so their MIME rules can tell it apart.
+- **New notation = one entry in `ColorFormats.all`**, nothing else.
+
 ### Image editor
 
 A click on the right third of an image row, or E, calls `AppDelegate.openEditor` → `EditorWindowController`. All state is in `EditorModel`:
@@ -304,6 +323,7 @@ Settings (Quit is in its General tab); the version label is next to it.
 | new icon | `stopsopa_icons` skill; svg files go to `Resources/icons`, listed in `ai.md` |
 | app icon | change the svg or `scripts/make-icon.swift`, run it, commit `Resources/AppIcon.icns` |
 | new editor tool | case in `EditorTool`, drawing in `ShapeRenderer`, mouse handling in `CanvasView.mouseDown` / `mouseDragged` |
+| new colour notation | one entry in `ColorFormats.all` (`ColorFormats.swift`); the paste menu lists whatever it returns |
 | new output format | case in `ImageFormat` and `ImageCodec.encode`; the picker lists all cases |
 | new xx command | `xx.ts`, following the `xx` skill |
 
@@ -312,14 +332,14 @@ Logic which can live without UI goes to `ClipboardCore` with a test. The app tar
 ## Testing
 
 - `swift test`: the store with versions and the upgrade of an old database, type detection, MIME rules, the
-  script runner and the pipeline, the image codec, flattening of shapes, crop math, the `cpavif_` token (34 tests).
+  script runner and the pipeline, the image codec, flattening of shapes, crop math, the `cpavif_` token, colour notations.
 - The UI has no automated tests. It was checked by building a throwaway copy of the app whose `main.swift` fills
   a temporary database, drives `PopupController` with synthetic key and mouse events and saves snapshots with
   `cacheDisplay`. If you do that: make the test window unable to take the keyboard (`canBecomeKey` false,
   activation policy `.prohibited`, `alphaValue = 0`), otherwise it steals the user's keystrokes; use a temporary
   database, never the user's; don't touch `dist/` or the running app, the user is using them.
 - Not coverable that way, ask the user to try: the real ⌘V into another app, the global shortcut, permissions,
-  hover and cursor, the save dialog, which representation other apps take from a paste with image and text, the
+  hover and cursor, the save dialog, the colour picker (loupe, click, Screen Recording), which representation other apps take from a paste with image and text, the
   preview of a selected `cpavif_` text (`SelectionWatcher`).
 
 ## Version and release

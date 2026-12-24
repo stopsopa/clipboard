@@ -7,7 +7,9 @@ import Combine
     private lazy var monitor = PasteboardMonitor(model: model)
     private lazy var popup = PopupController(
         model: model, openSettings: { [weak self] tab in self?.settings.show(tab) },
-        openEditor: { [weak self] item in self?.openEditor(item) })
+        openEditor: { [weak self] item in self?.openEditor(item) },
+        pickColor: { [weak self] in self?.colorPicker.start() })
+    private lazy var colorPicker = makeColorPicker()
     private let floatingImage = FloatingImage()
     private lazy var selection = SelectionWatcher { [weak self] image, point in
         self?.showFloating(image, "Selected image", near: point)
@@ -66,6 +68,36 @@ import Combine
             image, title: title, near: point,
             size: config.floatingWidth > 0 && config.floatingHeight > 0
                 ? CGSize(width: config.floatingWidth, height: config.floatingHeight) : nil)
+    }
+
+    /// The picker reads the screen only between its start (the eyedropper of the popup) and
+    /// the click which takes a colour.
+    private func makeColorPicker() -> ScreenColorPicker {
+        let picker = ScreenColorPicker()
+        picker.onPick = { [weak self] in self?.colorPicked($0) }
+        picker.onPermissionMissing = { [weak self] in
+            // The first call makes macOS ask and puts the app on the list of Screen Recording.
+            CGRequestScreenCaptureAccess()
+            self?.settings.show(.permissions)
+        }
+        picker.onFailure = { [weak self] in self?.popup.report($0) }
+        return picker
+    }
+
+    /// A picked colour goes to the system clipboard as "#rrggbb" and to the history as a
+    /// colour item. The clipboard gets the marker of this app, otherwise the monitor would
+    /// save the same text a second time as plain text.
+    private func colorPicked(_ color: ColorValue) {
+        let text = Data(color.hex.utf8)
+        Paster.write([(PasteboardMonitor.ownContent, Data()), (.string, text)])
+        guard let store = model.store else { return }
+        do {
+            try store.add(
+                ClipContent(mime: ColorValue.mime, data: text), sourceApp: nil, limit: model.config.itemLimit)
+        } catch {
+            model.databaseFailed(error)
+        }
+        popup.historyChanged()
     }
 
     private func openEditor(_ item: ItemSummary) {

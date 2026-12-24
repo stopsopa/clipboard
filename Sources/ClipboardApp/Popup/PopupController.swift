@@ -10,6 +10,7 @@ import SwiftUI
     private let state = PopupState()
     private let openSettings: (SettingsTab) -> Void
     private let openEditor: (ItemSummary) -> Void
+    private let pickColor: () -> Void
 
     private let table = HistoryTable()
     private let searchField = NSSearchField()
@@ -32,6 +33,10 @@ import SwiftUI
     /// The image the paste menu is open for.
     private var pasteMenuItem: Int64?
     private var lastPasteMode = ImagePasteMode.image
+    /// The colour whose notations the paste menu lists, nil while it lists the ways to paste an image.
+    private var pasteMenuColor: ColorValue?
+    /// Which notation of `ColorFormats.all` the last colour was pasted in.
+    private var lastColorFormat = 0
     private var layout: RowLayout
     private var outsideClicks: Any?
     private var subscription: AnyCancellable?
@@ -44,15 +49,16 @@ import SwiftUI
 
     init(
         model: AppModel, openSettings: @escaping (SettingsTab) -> Void,
-        openEditor: @escaping (ItemSummary) -> Void
+        openEditor: @escaping (ItemSummary) -> Void, pickColor: @escaping () -> Void
     ) {
         self.model = model
         self.openSettings = openSettings
         self.openEditor = openEditor
+        self.pickColor = pickColor
         layout = RowLayout(config: model.config)
         super.init()
         subscription = state.$failure.sink { [weak self] in self?.banner.isHidden = $0 == nil }
-        pasteMenu.onChoose = { [weak self] in self?.choosePasteMode($0) }
+        pasteMenu.onChoose = { [weak self] in self?.choosePasteRow($0) }
         connect(preview, markdown: model.config.previewMarkdown)
     }
 
@@ -99,6 +105,12 @@ import SwiftUI
                 MainActor.assumeIsolated { self?.closeUnlessPinned() }
             }
         }
+    }
+
+    /// Shows the window with a message in its bottom bar, for something that failed outside of it.
+    func report(_ message: String) {
+        show()
+        state.notice = message
     }
 
     func close() {
@@ -257,8 +269,8 @@ import SwiftUI
         guard items.indices.contains(table.clickedRow) else { return }
         let item = items[table.clickedRow]
         // In the paste section the first click has pasted a text already. The menu of an
-        // image was closed by the second click, so it is opened again.
-        if clickedSection(item) == .paste && !item.isImage { return }
+        // image or a colour was closed by the second click, so it is opened again.
+        if clickedSection(item) == .paste && !item.isImage && item.color == nil { return }
         requestPaste(item)
     }
 
@@ -357,14 +369,20 @@ import SwiftUI
     // MARK: Pasting
 
     /// A text is pasted at once. An image first asks how: as an image, a file or text.
+    /// A colour asks in which notation, the list comes from `ColorFormats.all`.
     private func requestPaste(_ item: ItemSummary) {
-        guard item.isImage else { return paste(item.id) }
+        guard item.isImage || item.color != nil else { return paste(item.id) }
         guard let row = items.firstIndex(where: { $0.id == item.id }), let content = panel.contentView
         else { return }
         pendingPreview?.cancel()
-        pasteMenu.reset()
+        pasteMenuColor = item.color
+        if let color = item.color {
+            pasteMenu.show(title: "Paste colour as", rows: ColorFormats.all(color).map(\.value))
+        } else {
+            pasteMenu.show(title: "Paste image as", rows: ImagePasteMode.allCases.map(\.label))
+        }
         // Over the right part of the row, inside the window.
-        let rowFrame = table.convert(table.rect(ofRow: row), to: content), size = PasteMenu.size
+        let rowFrame = table.convert(table.rect(ofRow: row), to: content), size = pasteMenu.size
         pasteMenu.frame = NSRect(
             x: min(max(rowFrame.maxX - size.width - 80, 8), content.bounds.maxX - size.width - 8),
             y: min(max(rowFrame.midY - size.height / 2, 44), content.bounds.maxY - size.height - 44),
@@ -377,13 +395,27 @@ import SwiftUI
     private func hidePasteMenu() {
         pasteMenu.isHidden = true
         pasteMenuItem = nil
+        pasteMenuColor = nil
     }
 
-    private func choosePasteMode(_ mode: ImagePasteMode) {
-        guard let id = pasteMenuItem else { return }
+    /// `row` is a notation of the colour, or an `ImagePasteMode`. A row the menu doesn't
+    /// have (a digit above its last one) is ignored.
+    private func choosePasteRow(_ row: Int) {
+        guard let id = pasteMenuItem, pasteMenu.rows.indices.contains(row) else { return }
+        let isColor = pasteMenuColor != nil
         hidePasteMenu()
-        paste(id, mode: mode)
+        if isColor {
+            paste(id, colorFormat: row)
+        } else {
+            paste(id, mode: ImagePasteMode(rawValue: row) ?? .image)
+        }
     }
+
+    /// Key codes of the digits 1 ... 9, which pick a row of the paste menu at once.
+    private static let digitKeys = [
+        kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9,
+    ]
 
     /// While the menu is open every key belongs to it. A key it doesn't know closes it.
     private func handlePasteMenuKey(_ event: NSEvent) -> Bool {
@@ -392,17 +424,23 @@ import SwiftUI
         case kVK_DownArrow: pasteMenu.move(by: 1)
         case kVK_Return, kVK_ANSI_KeypadEnter:
             // The ↩ which opened the menu may still be held down.
-            if !event.isARepeat { choosePasteMode(pasteMenu.selected) }
-        case kVK_ANSI_1: choosePasteMode(.image)
-        case kVK_ANSI_2: choosePasteMode(.file)
-        case kVK_ANSI_3: choosePasteMode(.text)
-        default: hidePasteMenu()
+            if !event.isARepeat { choosePasteRow(pasteMenu.selected) }
+        default:
+            if let row = Self.digitKeys.firstIndex(of: Int(event.keyCode)) {
+                choosePasteRow(row)
+            } else {
+                hidePasteMenu()
+            }
         }
         return true
     }
 
-    private func paste(_ id: Int64, transform: Bool = true, mode: ImagePasteMode = .image) {
+    /// `mode` matters only for an image, `colorFormat` (a row of `ColorFormats.all`) only for a colour.
+    private func paste(
+        _ id: Int64, transform: Bool = true, mode: ImagePasteMode = .image, colorFormat: Int = 0
+    ) {
         lastPasteMode = mode
+        lastColorFormat = colorFormat
         guard !state.busy, let store = model.store else { return }
         state.failure = nil
         state.notice = nil
@@ -412,7 +450,15 @@ import SwiftUI
         let session = session
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                guard let content = try store.content(id: id) else { throw CocoaError(.fileNoSuchFile) }
+                guard var content = try store.content(id: id) else { throw CocoaError(.fileNoSuchFile) }
+                // A colour is written in the chosen notation first, so the scripts get what
+                // would be pasted. It keeps its type, for the MIME rules of the scripts.
+                if content.mime == ColorValue.mime, let color = content.text.flatMap(ColorValue.init(hex:)) {
+                    let formats = ColorFormats.all(color)
+                    if formats.indices.contains(colorFormat) {
+                        content = ClipContent(mime: ColorValue.mime, data: Data(formats[colorFormat].value.utf8))
+                    }
+                }
                 return try Paster.representations(
                     of: try pipeline.run(content, phase: .paste, sourceApp: source),
                     mode: mode, itemID: id,
@@ -499,6 +545,12 @@ import SwiftUI
 
         let top = host(TopBar(
             model: model, state: state, close: { [weak self] in self?.close() },
+            pickColor: { [weak self] in
+                guard let self else { return }
+                // The picker covers the screen, an unpinned window has no use under it.
+                if !state.pinned { close() }
+                pickColor()
+            },
             toggleSearch: { [weak self] in
                 guard let self else { return }
                 setSearching(!state.searching)
@@ -506,7 +558,7 @@ import SwiftUI
         banner = host(FailureBanner(
             state: state, pasteOriginal: { [weak self] in
                 guard let self else { return }
-                paste($0, transform: false, mode: lastPasteMode)
+                paste($0, transform: false, mode: lastPasteMode, colorFormat: lastColorFormat)
             },
             details: { [weak self] in self?.openSettings(.transformers) }))
         banner.isHidden = true

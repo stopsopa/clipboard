@@ -8,6 +8,8 @@ struct RowLayout {
     static let padding: CGFloat = 8
     /// Space between the window edge and the selection frame, the same on both sides.
     static let margin: CGFloat = 8
+    /// Height of the block a colour item is shown as.
+    static let colorHeight: CGFloat = 28
 
     let lines: Int
     let maxThumbnail: CGSize
@@ -36,6 +38,7 @@ struct RowLayout {
     }
 
     func height(_ item: ItemSummary) -> CGFloat {
+        if item.color != nil { return Self.colorHeight + 2 * Self.padding }
         let content = item.isImage
             ? max(Self.lineHeight, thumbnailSize(item).height)
             : CGFloat(previewLines(item).count) * Self.lineHeight
@@ -265,6 +268,24 @@ final class ItemCell: NSView {
             if right - infoSize.width > frame.maxX + 12 {
                 info.draw(at: NSPoint(x: right - infoSize.width, y: bounds.midY - infoSize.height / 2))
             }
+            return
+        }
+
+        // A colour: the whole block in that colour, with its text in black or white,
+        // whichever is readable on it.
+        if let color = item.color {
+            let block = NSRect(x: area.minX, y: area.minY, width: area.width - warningWidth, height: area.height)
+            let path = NSBezierPath(roundedRect: block, xRadius: 5, yRadius: 5)
+            color.nsColor.setFill()
+            path.fill()
+            // Keeps a colour close to the background of the list visible.
+            NSColor.labelColor.withAlphaComponent(0.25).setStroke()
+            path.stroke()
+            let text = NSAttributedString(string: color.hex, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: color.luminance > 0.4 ? NSColor.black : NSColor.white,
+            ])
+            text.draw(at: NSPoint(x: block.minX + 10, y: block.midY - text.size().height / 2))
             return
         }
 

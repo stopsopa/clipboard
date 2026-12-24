@@ -18,18 +18,25 @@ enum ImagePasteMode: Int, CaseIterable {
     }
 }
 
-/// The small list shown over the popup when an image is about to be pasted: ↑ ↓ choose,
-/// ↩ pastes, 1 2 3 pick at once, ⎋ cancels. It always starts at "Image", so ↩ ↩ pastes a
-/// picture. The keys arrive through `PopupController.handleKey`, the view only draws and
-/// takes the mouse.
+/// The small list shown over the popup when an image or a colour is about to be pasted:
+/// ↑ ↓ choose, ↩ pastes, 1 2 3 pick at once, ⎋ cancels. It always starts at the first row
+/// ("Image", or the first notation of a colour), so ↩ ↩ pastes a picture. The keys arrive
+/// through `PopupController.handleKey`, the view only draws and takes the mouse.
+/// The rows are plain texts given to `show`: the controller knows what each of them means.
 final class PasteMenu: NSView {
     private static let rowHeight: CGFloat = 26
     private static let titleHeight: CGFloat = 24
-    static let size = NSSize(
-        width: 240, height: titleHeight + CGFloat(ImagePasteMode.allCases.count) * rowHeight + 6)
 
-    var onChoose: ((ImagePasteMode) -> Void)?
-    private(set) var selected = ImagePasteMode.image { didSet { needsDisplay = true } }
+    /// Gets the number of the chosen row.
+    var onChoose: ((Int) -> Void)?
+    private(set) var rows: [String] = []
+    private var title = ""
+    private(set) var selected = 0 { didSet { needsDisplay = true } }
+
+    /// The size for the rows given to `show`.
+    var size: NSSize {
+        NSSize(width: 240, height: Self.titleHeight + CGFloat(rows.count) * Self.rowHeight + 6)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -40,7 +47,6 @@ final class PasteMenu: NSView {
         layer?.shadowOffset = CGSize(width: 0, height: -2)
         setAccessibilityElement(true)
         setAccessibilityRole(.menu)
-        setAccessibilityLabel("Paste image as")
     }
 
     @available(*, unavailable)
@@ -48,17 +54,24 @@ final class PasteMenu: NSView {
 
     override var isFlipped: Bool { true }
 
-    func reset() { selected = .image }
+    /// New content, with the first row selected.
+    func show(title: String, rows: [String]) {
+        self.title = title
+        self.rows = rows
+        selected = 0
+        setAccessibilityLabel(title)
+        needsDisplay = true
+    }
 
     /// Goes around at the ends.
     func move(by step: Int) {
-        let all = ImagePasteMode.allCases
-        selected = all[(selected.rawValue + step + all.count) % all.count]
+        guard !rows.isEmpty else { return }
+        selected = (selected + step + rows.count) % rows.count
     }
 
-    private func mode(at point: NSPoint) -> ImagePasteMode? {
+    private func row(at point: NSPoint) -> Int? {
         let row = Int(floor((point.y - Self.titleHeight) / Self.rowHeight))
-        return point.y >= Self.titleHeight ? ImagePasteMode(rawValue: row) : nil
+        return point.y >= Self.titleHeight && rows.indices.contains(row) ? row : nil
     }
 
     override func updateTrackingAreas() {
@@ -69,7 +82,7 @@ final class PasteMenu: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        if let mode = mode(at: convert(event.locationInWindow, from: nil)) { selected = mode }
+        if let row = row(at: convert(event.locationInWindow, from: nil)) { selected = row }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -78,7 +91,7 @@ final class PasteMenu: NSView {
     override func mouseDown(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
-        if let mode = mode(at: convert(event.locationInWindow, from: nil)) { onChoose?(mode) }
+        if let row = row(at: convert(event.locationInWindow, from: nil)) { onChoose?(row) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -88,24 +101,25 @@ final class PasteMenu: NSView {
         NSColor.separatorColor.setStroke()
         background.stroke()
 
-        ("Paste image as" as NSString).draw(at: NSPoint(x: 12, y: 6), withAttributes: [
+        (title as NSString).draw(at: NSPoint(x: 12, y: 6), withAttributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor,
         ])
-        for mode in ImagePasteMode.allCases {
+        for (index, label) in rows.enumerated() {
             let row = NSRect(
-                x: 4, y: Self.titleHeight + CGFloat(mode.rawValue) * Self.rowHeight,
+                x: 4, y: Self.titleHeight + CGFloat(index) * Self.rowHeight,
                 width: bounds.width - 8, height: Self.rowHeight)
-            let chosen = mode == selected
+            let chosen = index == selected
             if chosen {
                 NSColor.controlAccentColor.setFill()
                 NSBezierPath(roundedRect: row, xRadius: 5, yRadius: 5).fill()
             }
             let color = chosen ? NSColor.white : NSColor.labelColor
-            (mode.label as NSString).draw(at: NSPoint(x: row.minX + 8, y: row.minY + 5), withAttributes: [
+            (label as NSString).draw(at: NSPoint(x: row.minX + 8, y: row.minY + 5), withAttributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: color,
             ])
-            // The key which picks the row at once.
-            ("\(mode.rawValue + 1)" as NSString).draw(at: NSPoint(x: row.maxX - 16, y: row.minY + 6), withAttributes: [
+            // The key which picks the row at once. Only the digits 1 ... 9 exist.
+            guard index < 9 else { continue }
+            ("\(index + 1)" as NSString).draw(at: NSPoint(x: row.maxX - 16, y: row.minY + 6), withAttributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
                 .foregroundColor: chosen ? NSColor.white.withAlphaComponent(0.8) : NSColor.tertiaryLabelColor,
             ])

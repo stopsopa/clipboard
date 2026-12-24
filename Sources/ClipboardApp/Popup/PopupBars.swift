@@ -45,6 +45,7 @@ struct TopBar: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: PopupState
     let close: () -> Void
+    let pickColor: () -> Void
     let toggleSearch: () -> Void
 
     var body: some View {
@@ -68,6 +69,10 @@ struct TopBar: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
 
             if state.busy { ProgressView().controlSize(.small) }
+
+            Button(action: pickColor) { Image(systemName: "eyedropper") }
+                .help("Pick a colour from the screen")
+                .accessibilityLabel("Pick a colour from the screen")
 
             Menu {
                 Picker("Shown Items", selection: $model.config.typeFilter) {

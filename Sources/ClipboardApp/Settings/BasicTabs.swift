@@ -341,6 +341,10 @@ struct PermissionsTab: View {
                     row("Launch at login", Permissions.loginItemEnabled,
                         "Turn it on in General, or allow it in System Settings.",
                         SMAppService.openSystemSettingsLoginItems)
+                    row("Screen Recording", Permissions.screenCaptureAllowed,
+                        "Needed by the colour picker. The screen is read only while the picker is open. "
+                            + "macOS may ask to restart the app after allowing it.",
+                        Permissions.openScreenCaptureSettings)
                 }
             }
             .formStyle(.grouped)

@@ -5,6 +5,8 @@ import ServiceManagement
     static var clipboardAllowed: Bool { NSPasteboard.general.accessBehavior == .alwaysAllow }
     static var accessibilityAllowed: Bool { AXIsProcessTrusted() }
     static var loginItemEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    /// Screen Recording, used only while the colour picker is open.
+    static var screenCaptureAllowed: Bool { CGPreflightScreenCaptureAccess() }
 
     static func openClipboardSettings() {
         // The app is listed there only after it has read the clipboard once.
@@ -16,6 +18,12 @@ import ServiceManagement
         // Asking adds the app to the list, so the user only has to flip the switch.
         AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         open("Privacy_Accessibility")
+    }
+
+    static func openScreenCaptureSettings() {
+        // Asking adds the app to the list, so the user only has to flip the switch.
+        CGRequestScreenCaptureAccess()
+        open("Privacy_ScreenCapture")
     }
 
     static func openFilesSettings() { open("Privacy_FilesAndFolders") }

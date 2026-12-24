@@ -46,6 +46,8 @@ public struct ItemSummary: Equatable, Sendable, Identifiable {
     public let versionCount: Int
 
     public var isImage: Bool { mime.hasPrefix("image/") }
+    /// Set for a colour picked from the screen (see ColorFormats.swift).
+    public var color: ColorValue? { mime == ColorValue.mime ? textStart.flatMap(ColorValue.init(hex:)) : nil }
 }
 
 /// The clipboard history in one SQLite file. Safe to use from any thread.
