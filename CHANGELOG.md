@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/stopsopa/clipboard/compare/v1.0.0...v1.0.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **popup:** show the paste menu of an image over the paste section of its row ([536d64c](https://github.com/stopsopa/clipboard/commit/536d64c219039e15935f99e01022873dd6af5b87))
+
 ## [1.0.0](https://github.com/stopsopa/clipboard/compare/v0.8.0...v1.0.0) (2026-12-24)
 
 
