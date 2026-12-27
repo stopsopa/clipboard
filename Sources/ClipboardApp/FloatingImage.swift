@@ -109,11 +109,17 @@ import ClipboardCore
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
         }
-        for view in [label, closeButton] {
+        // Below the title and the button, so the button keeps its clicks.
+        let handle = DragHandle()
+        for view in [handle, label, closeButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             bar.addSubview(view)
         }
         NSLayoutConstraint.activate([
+            handle.topAnchor.constraint(equalTo: bar.topAnchor),
+            handle.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+            handle.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            handle.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
             bar.topAnchor.constraint(equalTo: container.topAnchor),
             bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
@@ -135,6 +141,7 @@ import ClipboardCore
             grip.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
 
+        BackgroundCursor.allow()
         let panel = PopupPanel(content: container, resizable: true)
         panel.minSize = NSSize(width: 180, height: 110)
         panel.isMovableByWindowBackground = true
@@ -148,4 +155,51 @@ import ClipboardCore
 extension FloatingImage: NSWindowDelegate {
     /// Resizing by an edge of the window; the handle in the corner reports by itself.
     func windowDidEndLiveResize(_ notification: Notification) { resized() }
+}
+
+/// The bar of the window: shows the hand, so it is visible that the window can be dragged
+/// by it. The window never has the keyboard, so cursor rects don't work in it and the
+/// cursor is set by a tracking area (the same as in `ResizeGrip`).
+private final class DragHandle: NSView {
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { setCursor(event) }
+
+    override func mouseEntered(with event: NSEvent) { setCursor(event) }
+
+    override func mouseMoved(with event: NSEvent) { setCursor(event) }
+
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+
+    /// The arrow over the close button, which lies above this view.
+    private func setCursor(_ event: NSEvent) {
+        let overButton = window?.contentView?.hitTest(event.locationInWindow) is NSButton
+        (overButton ? NSCursor.arrow : NSCursor.openHand).set()
+    }
+}
+
+// Private calls of the window server, exported by CoreGraphics. No public replacement exists.
+@_silgen_name("_CGSDefaultConnection") private func CGSDefaultConnection() -> Int32
+@_silgen_name("CGSSetConnectionProperty") @discardableResult
+private func CGSSetConnectionProperty(_ connection: Int32, _ target: Int32, _ key: CFString, _ value: CFTypeRef) -> Int32
+
+/// macOS lets only the active app change the mouse cursor. This app is never the active one
+/// while the picture is shown (the window must not take the keyboard), so `NSCursor.set` of
+/// the bar and of the resize handle was ignored. The property below lifts that limit for
+/// this app; it is what screenshot and overlay tools use for the same reason.
+enum BackgroundCursor {
+    private static var allowed = false
+
+    @MainActor static func allow() {
+        guard !allowed else { return }
+        allowed = true
+        let connection = CGSDefaultConnection()
+        CGSSetConnectionProperty(connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+    }
 }
