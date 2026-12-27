@@ -11,6 +11,8 @@ import ClipboardCore
     private let imageView = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private var escapeMonitors: [Any] = []
+    /// Bytes of the picture in the window, nil while it is closed.
+    private var shown: Data?
     private lazy var panel = makePanel()
 
     var isVisible: Bool { panel.isVisible }
@@ -20,7 +22,12 @@ import ClipboardCore
     /// `remembered` is the size the user gave the window last time; without it the window
     /// fits the picture.
     func show(_ content: ClipContent, title: String, near point: NSPoint, size remembered: CGSize? = nil) {
+        // The same picture is already on screen: it stays where the user has put it. The
+        // selection is read again after every release of the mouse button, also the one
+        // which ends dragging this window, and that moved the window back to the mouse.
+        if panel.isVisible && shown == content.data { return }
         guard let image = NSImage(data: content.data) else { return }
+        shown = content.data
         let width = CGFloat(max(1, content.width ?? 1)), height = CGFloat(max(1, content.height ?? 1))
         // One point per pixel at most, so enlarging the window shows the real detail.
         image.size = CGSize(width: width, height: height)
@@ -48,6 +55,7 @@ import ClipboardCore
     @objc func close() {
         panel.orderOut(nil)
         imageView.image = nil
+        shown = nil
         escapeMonitors.forEach(NSEvent.removeMonitor)
         escapeMonitors = []
     }
