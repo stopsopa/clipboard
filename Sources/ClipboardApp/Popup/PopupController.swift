@@ -46,6 +46,14 @@ import SwiftUI
     private var idShownBeforeClick: Int64?
     /// Changes when the window closes, so a script that finishes later pastes nothing.
     private var session = 0
+    /// The app the user worked in last, other than this one. This app stays active after its
+    /// Settings or editor window has closed (macOS activates nothing in its place), and ⌘V
+    /// would then go to this app, which only beeps. The paste activates this one first.
+    private var lastOtherApp: NSRunningApplication?
+    private var activations: Any?
+    /// The window opened over a normal window of this app (Settings, the editor) that had the
+    /// keyboard, so the paste belongs there and no other app is activated.
+    private var pasteIntoOwnWindow = false
 
     /// The history is read in pieces of this many items: the first one when the window opens,
     /// the next ones when the list is scrolled to its end. A history without a limit of items
@@ -78,6 +86,19 @@ import SwiftUI
         subscription = state.$failure.sink { [weak self] in self?.banner.isHidden = $0 == nil }
         pasteMenu.onChoose = { [weak self] in self?.choosePasteRow($0) }
         connect(preview, markdown: model.config.previewMarkdown)
+        noteFrontmostApp()
+        activations = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteFrontmostApp() }
+        }
+    }
+
+    private func noteFrontmostApp() {
+        let front = NSWorkspace.shared.frontmostApplication
+        if let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            lastOtherApp = front
+        }
     }
 
     private func connect(_ preview: PreviewPanel, markdown: Bool) {
@@ -114,6 +135,9 @@ import SwiftUI
             state.notice = nil
             place()
             reload(selectFirst: true)
+        }
+        if !panel.isKeyWindow {
+            pasteIntoOwnWindow = NSApp.isActive && NSApp.keyWindow.map { !($0 is NSPanel) } ?? false
         }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(table)
@@ -641,7 +665,24 @@ import SwiftUI
         } else {
             close()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { Paster.pressPaste() }
+        if NSApp.isActive, !pasteIntoOwnWindow, let target = lastOtherApp, !target.isTerminated {
+            NSApp.yieldActivation(to: target)
+            target.activate()
+            pressPaste(into: target)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { Paster.pressPaste() }
+        }
+    }
+
+    /// Presses ⌘V once `target` is the active app, or after a second of waiting for it.
+    private func pressPaste(into target: NSRunningApplication, attempt: Int = 0) {
+        if target.isActive || attempt >= 20 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { Paster.pressPaste() }
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                self.pressPaste(into: target, attempt: attempt + 1)
+            }
+        }
     }
 
     // MARK: Building the window

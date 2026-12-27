@@ -288,6 +288,10 @@ Settings (Quit is in its General tab); the version label is next to it.
 - **The popup never activates the app.** `PopupPanel` is a `.nonactivatingPanel` which becomes key, so the app
   the user works in stays frontmost and receives ⌘V. Don't call `NSApp.activate` for the popup, don't turn it
   into a normal window. All keys go through `PopupPanel.onKey` → `PopupController.handleKey`.
+- **This app may be the active one when the popup opens.** After Settings or the editor has closed, macOS
+  activates nothing in their place, so ⌘V would go to this app and only beep. `PopupController` remembers the
+  last other app (`lastOtherApp`) and `finishPaste` activates it and waits for it before ⌘V. Not when a normal
+  window of this app had the keyboard when the popup opened (`pasteIntoOwnWindow`): then the paste goes there.
 - **The editor is the opposite**: a normal window which activates the app (the text tool needs the keyboard).
   That is why the frontmost app is remembered before it opens and activated again after Save, before the popup
   is shown; otherwise a paste from the list would go nowhere.
