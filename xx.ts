@@ -88,6 +88,11 @@ cat <<EEE
   xx stop   quit the app
   xx build  only build, not needed before run / dev
 
+  xx ghrunner start        start the self-hosted GitHub Actions runner of this mac (user ghrunner),
+  xx ghrunner stop         stop it, or say whether it runs (status). Jobs for it wait in the queue
+  xx ghrunner status       of GitHub until it is started
+  xx ghrunner              a menu to choose one of the three
+
   usage, keys, script contract : README.md
   how to release               : RELEASE.md
   built app                    : dist/Clipboard.app
@@ -151,6 +156,14 @@ set -e
 /bin/bash scripts/package-app.sh
 `,
       description: `release build + .dmg and .zip in dist/, the same files as in a GitHub release  [scripts/package-app.sh]`,
+    },
+    [`ghrunner`]: {
+      command: `
+set -e
+
+/bin/bash scripts/ghrunner.sh "\${@}"
+`,
+      description: `self-hosted GitHub Actions runner of this mac, run as user ghrunner through sudo. Argument: start | stop | status, no argument: a menu to choose one  [scripts/ghrunner.sh]`,
     },
 
     ...setup,
