@@ -229,9 +229,15 @@ struct EditorView: View {
     }
 
     private var result: String {
-        let original = ByteCountFormatter.string(fromByteCount: Int64(model.originalBytes), countStyle: .file)
+        let original = Self.size(Int64(model.originalBytes))
         guard let encoded = model.encoded else { return "Result: …  (original \(original))" }
-        let size = ByteCountFormatter.string(fromByteCount: Int64(encoded.bytes), countStyle: .file)
+        let size = Self.size(Int64(encoded.bytes))
         return "Result: \(size)  (original \(original))"
+    }
+
+    // "18 KB / 18,432 B": the rounded unit for a glance, the exact bytes for comparing close results.
+    private static func size(_ bytes: Int64) -> String {
+        let human = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(human) / \(bytes.formatted(.number.grouping(.automatic))) B"
     }
 }
