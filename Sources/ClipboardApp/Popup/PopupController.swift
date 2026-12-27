@@ -517,10 +517,14 @@ import SwiftUI
         } else {
             pasteMenu.show(title: "Paste image as", rows: ImagePasteMode.allCases.map(\.label))
         }
-        // Over the right part of the row, inside the window.
+        // Over the paste section of the row (see `RowSection`), at its right end, inside the
+        // window: the left third of an image, so the thumbnail stays visible, and the whole
+        // row of a colour, where the "x" of the row is left free.
         let rowFrame = table.convert(table.rect(ofRow: row), to: content), size = pasteMenu.size
+        let sectionEnd = RowSection.paste.span(width: rowFrame.width, item: item)?.max ?? rowFrame.width
+        let margin: CGFloat = item.color == nil ? 8 : 80
         pasteMenu.frame = NSRect(
-            x: min(max(rowFrame.maxX - size.width - 80, 8), content.bounds.maxX - size.width - 8),
+            x: min(max(rowFrame.minX + sectionEnd - size.width - margin, 8), content.bounds.maxX - size.width - 8),
             y: min(max(rowFrame.midY - size.height / 2, 44), content.bounds.maxY - size.height - 44),
             width: size.width, height: size.height)
         if pasteMenu.superview == nil { content.addSubview(pasteMenu) }
