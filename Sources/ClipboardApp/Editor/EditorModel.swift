@@ -107,6 +107,9 @@ struct Unchecked<Value>: @unchecked Sendable {
         (max(1, Int((visible.width * scale / 100).rounded())), max(1, Int((visible.height * scale / 100).rounded())))
     }
 
+    /// The smallest scale which still gives 1 pixel on the longer side of the visible part.
+    var minScale: Double { 100 / max(1, max(visible.width, visible.height)) }
+
     // MARK: Shapes
 
     func shape(_ id: UUID?) -> Annotation? { shapes.first { $0.id == id } }

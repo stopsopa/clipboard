@@ -188,9 +188,10 @@ struct EditorView: View {
                     .disabled(!model.format.hasQuality)
                 Text("\(Int(model.quality))").monospacedDigit().frame(width: 24, alignment: .trailing)
                 Text("Size").padding(.leading, 8)
-                Slider(value: $model.scale, in: 10...100, step: 1)
+                Slider(value: $model.scale, in: model.minScale...100)
                     .frame(minWidth: 60, maxWidth: 200)
-                Text("\(Int(model.scale)) %").monospacedDigit().frame(width: 44, alignment: .trailing)
+                Text(model.scale < 10 ? String(format: "%.1f %%", model.scale) : "\(Int(model.scale)) %")
+                    .monospacedDigit().frame(width: 44, alignment: .trailing)
                 Text(dimensions).monospacedDigit().foregroundStyle(.secondary).fixedSize()
             }
             HStack {
