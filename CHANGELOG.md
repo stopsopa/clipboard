@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0](https://github.com/stopsopa/clipboard/compare/v1.0.1...v1.1.0) (2026-12-28)
+
+
+### Features
+
+* **editor:** show the result and original size in bytes too ([0e5e99e](https://github.com/stopsopa/clipboard/commit/0e5e99ec466d33394f3944e99fc8a9b63b87d3ee))
+
+
+### Bug Fixes
+
+* **editor:** let the size slider go down to 1 pixel ([7b0fd4a](https://github.com/stopsopa/clipboard/commit/7b0fd4a05b268b82e13b8b38da450cceccbc087a))
+* **floating:** keep the image window where it was dragged ([4c44f86](https://github.com/stopsopa/clipboard/commit/4c44f8666e73be2bd38f4063e274d125d55098f1))
+* **floating:** show the hand over the bar and the resize cursor over the handle ([2a7a4f2](https://github.com/stopsopa/clipboard/commit/2a7a4f2b86d1c77b18902ebdc1e804be9a3ed1fc))
+* **popup:** paste into the last used app when this app is the active one ([cc1e8bd](https://github.com/stopsopa/clipboard/commit/cc1e8bd05b6ad9970f07020e417564d440f811e3))
+
 ## [1.0.1](https://github.com/stopsopa/clipboard/compare/v1.0.0...v1.0.1) (2026-12-27)
 
 
