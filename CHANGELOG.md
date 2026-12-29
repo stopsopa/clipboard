@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/stopsopaorg/clipboard/compare/v1.1.0...v1.2.0) (2026-12-29)
+
+
+### Features
+
+* **test:** skip pasteboard tests where no pasteboard is available ([351ca8c](https://github.com/stopsopaorg/clipboard/commit/351ca8c3787c3da380cff51fd0ed9afa1ff05bc3))
+
 ## [1.1.0](https://github.com/stopsopa/clipboard/compare/v1.0.1...v1.1.0) (2026-12-28)
 
 
