@@ -154,10 +154,20 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
     }
 }
 
+/// False where no pasteboard server answers: the self-hosted runner of the release has no
+/// login session, so a board takes nothing and reading it gives nil.
+private let pasteboardWorks: Bool = {
+    let board = NSPasteboard(name: .init(UUID().uuidString))
+    defer { board.releaseGlobally() }
+    board.declareTypes([.string], owner: nil)
+    board.setString("probe", forType: .string)
+    return board.string(forType: .string) == "probe"
+}()
+
 @Suite struct TypeDetectorTests {
     private func pasteboard() -> NSPasteboard { NSPasteboard(name: .init(UUID().uuidString)) }
 
-    @Test func textWinsOverImage() {
+    @Test(.enabled(if: pasteboardWorks)) func textWinsOverImage() {
         let board = pasteboard()
         board.declareTypes([.tiff, .string], owner: nil)
         board.setData(bitmap().tiffRepresentation!, forType: .tiff)
@@ -166,7 +176,7 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
     }
 
     /// Content above the limit is reported with its size and never becomes an item.
-    @Test func tooLargeIsNotRead() {
+    @Test(.enabled(if: pasteboardWorks)) func tooLargeIsNotRead() {
         let board = pasteboard()
         board.setString("0123456789", forType: .string)
         guard case .tooLarge(10) = TypeDetector.read(board, maxBytes: 9) else {
@@ -187,7 +197,7 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         #expect(TypeDetector.resolve(.tooLarge(10)) == nil)
     }
 
-    @Test func tiffBecomesPNG() {
+    @Test(.enabled(if: pasteboardWorks)) func tiffBecomesPNG() {
         let board = pasteboard()
         board.declareTypes([.tiff], owner: nil)
         board.setData(bitmap(4, 3).tiffRepresentation!, forType: .tiff)
@@ -196,7 +206,7 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         #expect(content?.width == 4 && content?.height == 3)
     }
 
-    @Test func files() throws {
+    @Test(.enabled(if: pasteboardWorks)) func files() throws {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let image = folder.appending(path: "a.bmp"), other = folder.appending(path: "b.txt")
@@ -211,7 +221,7 @@ func bitmap(_ width: Int = 4, _ height: Int = 3) -> NSBitmapImageRep {
         #expect(TypeDetector.resolve(TypeDetector.read(board)!)?.text?.split(separator: "\n").count == 2)
     }
 
-    @Test func confidential() {
+    @Test(.enabled(if: pasteboardWorks)) func confidential() {
         let board = pasteboard()
         board.declareTypes([.string, .init("org.nspasteboard.ConcealedType")], owner: nil)
         #expect(TypeDetector.isConfidential(board))
