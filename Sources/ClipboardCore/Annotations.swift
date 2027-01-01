@@ -76,9 +76,15 @@ public struct Annotation: Identifiable, Equatable, Sendable {
     public var fontSize: CGFloat
     /// The way of the mouse, for the kinds which are strokes.
     public var points: [CGPoint] = []
+    /// Text: the rectangle it is written in. Lines wrap at its width; it gets higher when the text
+    /// needs more room than that. Zero = no rectangle, as wide as the text is.
+    public var box = CGSize.zero
+    /// Box of a redaction: rotation around its middle, in radians, clockwise. `start` and `end`
+    /// are the corners without it.
+    public var angle: CGFloat = 0
     /// Strength of an effect in pixels: the side of a block, or the radius of the blur.
     public var amount: CGFloat = 0
-    /// Spotlight: 0 = full effect right at the border, 1 = it grows up to the edge of the image.
+    /// Spotlight: 0 = full effect right at the border, 1 = it grows up to the farthest corner.
     public var gradient: CGFloat = 0
     /// Spotlight: how dark it gets around, from 0 to 1.
     public var dim: CGFloat = 0
@@ -115,12 +121,21 @@ public struct Annotation: Identifiable, Equatable, Sendable {
 
     /// The area the shape covers, including the thickness of its line.
     public var bounds: CGRect {
-        if let attributedText { return CGRect(origin: start, size: attributedText.size()) }
+        if let attributedText {
+            guard box.width > 0 else { return CGRect(origin: start, size: attributedText.size()) }
+            let needed = Self.height(of: attributedText, width: box.width)
+            return CGRect(x: start.x, y: start.y, width: box.width, height: max(box.height, needed))
+        }
         switch kind {
         case .badge, .stamp:
             let side = fontSize * 1.5
             return CGRect(x: start.x - side / 2, y: start.y - side / 2, width: side, height: side)
-        case .redact(_, brush: false), .spotlight:
+        case .redact(_, brush: false):
+            guard angle != 0 else { return frame }
+            let corners = [CropHandle.topLeft, .topRight, .bottomRight, .bottomLeft].map { point(of: $0) }
+            let xs = corners.map(\.x), ys = corners.map(\.y)
+            return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+        case .spotlight:
             return frame
         case .arrow:
             return frame.insetBy(dx: -headLength / 2, dy: -headLength / 2)
@@ -152,6 +167,44 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Shapes which can be rotated.
+    public var isRotatable: Bool {
+        if case .redact(_, brush: false) = kind { return true }
+        return false
+    }
+
+    public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+
+    /// Turns an offset from the middle by `angle`.
+    private static func rotate(_ offset: CGSize, by angle: CGFloat) -> CGSize {
+        CGSize(
+            width: offset.width * cos(angle) - offset.height * sin(angle),
+            height: offset.width * sin(angle) + offset.height * cos(angle))
+    }
+
+    /// Where a handle of the rotated box is.
+    public func point(of handle: CropHandle) -> CGPoint {
+        let flat = handle.point(in: frame)
+        let offset = Self.rotate(CGSize(width: flat.x - center.x, height: flat.y - center.y), by: angle)
+        return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
+    }
+
+    /// The box after one of its handles was dragged, the opposite side stays. `from` is the
+    /// shape before.
+    public mutating func resizeBox(_ handle: CropHandle, from: Annotation, by delta: CGSize, keepRatio: Bool) {
+        let old = from.frame, endless = CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6)
+        guard old.width > 0, old.height > 0 else { return }
+        let rect = CropMath.drag(
+            old, handle: handle, by: Self.rotate(delta, by: -from.angle), in: endless,
+            ratio: keepRatio ? old.width / old.height : nil)
+        // The middle has moved along the rotated sides, and the box turns around the new one.
+        let offset = Self.rotate(
+            CGSize(width: rect.midX - old.midX, height: rect.midY - old.midY), by: from.angle)
+        let x = old.midX + offset.width, y = old.midY + offset.height
+        start = CGPoint(x: x - rect.width / 2, y: y - rect.height / 2)
+        end = CGPoint(x: x + rect.width / 2, y: y + rect.height / 2)
+    }
+
     /// Shapes which would make the canvas larger when they are moved over its edge. An effect
     /// has nothing to show there.
     public var growsCanvas: Bool {
@@ -159,6 +212,23 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case .redact, .spotlight, .eraser: false
         default: true
         }
+    }
+
+    public static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
+        text.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin])
+            .height.rounded(.up)
+    }
+
+    /// The rectangle of a text after one of its handles was dragged. `from` is the shape before.
+    public mutating func resizeText(_ handle: CropHandle, from: Annotation, by delta: CGSize) {
+        let old = from.bounds, endless = CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6)
+        let rect = CropMath.drag(old, handle: handle, by: delta, in: endless, ratio: nil)
+        start = rect.origin
+        // Only the width was meant: the height keeps following the text.
+        box = CGSize(width: rect.width, height: handle.movesY ? rect.height : from.box.height)
+        // No lower than the text: then the bottom has to stay where it was, not move down.
+        if [.topLeft, .top, .topRight].contains(handle) { start.y = old.maxY - bounds.height }
     }
 
     /// The box between `start` and `end`.
@@ -180,7 +250,11 @@ public struct Annotation: Identifiable, Equatable, Sendable {
             // Only its border: inside are the things it points at, and they can be picked too.
             return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
                 && !frame.insetBy(dx: tolerance, dy: tolerance).contains(point)
-        case .rectangle, .oval, .text, .badge, .stamp, .redact(_, brush: false):
+        case .redact(_, brush: false):
+            let offset = Self.rotate(CGSize(width: point.x - center.x, height: point.y - center.y), by: -angle)
+            return frame.insetBy(dx: -tolerance, dy: -tolerance)
+                .contains(CGPoint(x: center.x + offset.width, y: center.y + offset.height))
+        case .rectangle, .oval, .text, .badge, .stamp:
             return bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
         }
     }
@@ -255,7 +329,11 @@ public enum ShapeRenderer {
         case .oval:
             context.strokeEllipse(in: shape.frame)
         case .text:
-            shape.attributedText?.draw(at: shape.start)
+            if shape.box.width > 0 {
+                shape.attributedText?.draw(with: shape.bounds, options: [.usesLineFragmentOrigin])
+            } else {
+                shape.attributedText?.draw(at: shape.start)
+            }
         case .highlighter:
             // One path, so the stroke doesn't get darker where it crosses itself.
             context.setAlpha(0.35)
@@ -269,7 +347,10 @@ public enum ShapeRenderer {
                 context.replacePathWithStrokedPath()
                 context.clip()
             } else {
-                context.clip(to: shape.frame)
+                context.addLines(
+                    between: [CropHandle.topLeft, .topRight, .bottomRight, .bottomLeft].map { shape.point(of: $0) })
+                context.closePath()
+                context.clip()
             }
             // Replaces the pixels. Painted over them, a half transparent result would let the
             // hidden ones shine through.

@@ -166,6 +166,8 @@ public struct ImageDocument: @unchecked Sendable {
                 shapes[index].start = map(shapes[index].start)
                 shapes[index].end = map(shapes[index].end)
                 shapes[index].points = shapes[index].points.map { map($0) }
+                // A quarter turn has swapped the sides already.
+                if turn == .flipHorizontal || turn == .flipVertical { shapes[index].angle.negate() }
             }
         }
     }
@@ -196,6 +198,12 @@ public struct FloatingLayer: @unchecked Sendable {
         size = clip.size
         content = image
         align()
+    }
+
+    /// True when nothing was done to it since `other`.
+    public func looksLike(_ other: FloatingLayer) -> Bool {
+        image === other.image && clip == other.clip && center == other.center && size == other.size
+            && angle == other.angle && blur == other.blur
     }
 
     private var local: CGRect {

@@ -44,7 +44,7 @@ struct EditorOptions: View {
             case .area: area
             case .crop:
                 Button("Apply") { model.applyCrop() }
-                    .help("↩ applies, ⎋ cancels, Shift frees the ratio")
+                    .help("Enter applies, Esc cancels, Shift frees the ratio")
                 Button("Cancel") { model.tool = .select }
             case .highlighter:
                 ForEach(RGBA.highlighters, id: \.name) { pen in swatch(pen.name, pen.color) }
@@ -84,12 +84,12 @@ struct EditorOptions: View {
         if model.layer == nil {
             Button("Crop Image to Selection") { model.cropToSelection() }
             Button("Erase") { model.deleteSelected() }.help("Makes the area transparent (⌫)")
-            Button("Deselect") { model.selection = nil }.help("⎋")
+            Button("Deselect") { model.selection = nil }.help("Esc")
         } else {
             Button("Place") { model.placeLayer() }
                 .keyboardShortcut(.defaultAction)
-                .help("Paints it into the image (↩)")
-            Button("Cancel") { model.cancelLayer() }.help("⎋")
+                .help("Paints it into the image (Enter)")
+            Button("Cancel") { model.cancelLayer() }.help("Esc")
         }
     }
 
@@ -128,7 +128,7 @@ struct EditorOptions: View {
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
         slider("Gradient", percent(\.gradient), 0...100, unit: "%")
-            .help("0: full effect right at the border, 100: it grows up to the edge of the image")
+            .help("0: full effect right at the border, 100: it grows up to the farthest corner")
         slider("Blur", pixels(\.spotlightBlur), 0...Double(model.maxAmount), unit: "px")
         slider("Dim", percent(\.dim), 0...100, unit: "%")
         Toggle("Border", isOn: $model.options.spotlightBorder)
@@ -186,14 +186,26 @@ struct EditorHelp: View {
             return [
                 Hint("Drag", "move, handles resize"), Hint("⇧", "one direction / corner: free ratio"),
                 Hint("⌃", "clip"), Hint("⌥ handle", "rotate (⇧ 15°)"), Hint("⌘", "no snapping"),
-                Hint("↩", "place"), Hint("⎋", "cancel"),
+                Hint("⌘Z", "one step back"), Hint("Enter", "place"), Hint("Esc", "cancel"),
             ]
         }
         if model.selection != nil {
             return [
                 Hint("Drag", "move pixels, handles resize"), Hint("⇧", "one direction / corner: free ratio"),
                 Hint("⌃", "only the border"), Hint("⌥", "inside: copy, handle: rotate"),
-                Hint("⌫", "erase"), Hint("⎋", "deselect"),
+                Hint("⌫", "erase"), Hint("Esc", "deselect"),
+            ]
+        }
+        if model.tool == .select || model.tool == .redact, model.shape(model.selectedID)?.isRotatable == true {
+            return [
+                Hint("Handles", "resize"), Hint("⇧", "keep ratio"), Hint("Knob, ⌥ handle", "rotate (⇧ 15°)"),
+                Hint("⌘", "no snapping"), Hint("⌫", "delete"),
+            ]
+        }
+        if model.tool == .select, model.shape(model.selectedID)?.text != nil {
+            return [
+                Hint("Drag", "move"), Hint("Handles", "change the box, the text wraps in it"),
+                Hint("Double click", "edit"), Hint("⌫", "delete"),
             ]
         }
         switch model.tool {
@@ -209,8 +221,12 @@ struct EditorHelp: View {
         case .redact:
             return [Hint("⇧", model.options.redactBrush ? "straight line" : "equal sides")]
         case .badge, .stamp: return [Hint("Click", "add one, keep the button down to place it")]
-        case .text: return [Hint("Click", "write"), Hint("↩", "done")]
-        case .crop: return [Hint("⇧", "free the ratio"), Hint("↩", "apply"), Hint("⎋", "cancel")]
+        case .text:
+            return [
+                Hint("Click", "write"), Hint("Drag", "draw a box, the text wraps in it"),
+                Hint("⌥ Enter", "new line"), Hint("Enter", "done"),
+            ]
+        case .crop: return [Hint("⇧", "free the ratio"), Hint("Enter", "apply"), Hint("Esc", "cancel")]
         }
     }
 
@@ -226,14 +242,14 @@ struct EditorHelp: View {
             Hint("⌥ drag inside", "selected area: move a copy"),
             Hint("⌘ while dragging", "no snapping"),
             Hint("arrows, ⇧ arrows", "move by 1 or 10 pixels"),
-            Hint("↩", "place it into the image"),
+            Hint("Enter", "place it into the image"),
             Hint("⌫", "erase the area, or drop the pasted image"),
         ]),
         ("Window", [
             Hint("⌘V", "paste an image onto this one"),
             Hint("⌘A, ⌃A", "select all"),
-            Hint("⎋", "drop the selection, then close the window"),
-            Hint("⌘Z, ⇧⌘Z", "undo, redo"),
+            Hint("Esc", "drop the selection, then close the window"),
+            Hint("⌘Z, ⇧⌘Z", "undo, redo, also the steps before an image is placed"),
             Hint("⌘S", "save as version"),
             Hint("pinch, ⌘ scroll, ⌘+ ⌘−", "zoom"),
             Hint("⌘0", "fit into the window"),

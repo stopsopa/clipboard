@@ -91,8 +91,11 @@ public enum ImageEffects {
         return context.makeImage()
     }
 
-    /// How strong the effect is: 0 at the border of the area, 1 at the edge of the canvas (or
-    /// earlier, with a smaller `gradient`). Small, it is only ever a soft gradient.
+    /// How strong the effect is: 0 at the border of the area, 1 in the farthest corner of the
+    /// canvas (or earlier, with a smaller `gradient`). Small, it is only ever a soft gradient.
+    ///
+    /// It grows with the real distance, the same in all directions. Measured towards each edge of
+    /// the canvas instead, the light gets lopsided and has creases towards the corners.
     static func spotlightMask(_ shape: Annotation, ellipse: Bool, canvas: CGRect) -> CGImage? {
         let scale = min(1, 512 / max(canvas.width, canvas.height))
         let width = max(1, Int(canvas.width * scale)), height = max(1, Int(canvas.height * scale))
@@ -102,21 +105,26 @@ public enum ImageEffects {
             let data = context.data else { return nil }
         let bytes = data.assumingMemoryBound(to: UInt8.self)
         let box = shape.frame, halfWidth = max(1, box.width / 2), halfHeight = max(1, box.height / 2)
+        /// Pixels between a place (from the middle of the area) and the border, 0 inside.
+        func distance(_ dx: CGFloat, _ dy: CGFloat) -> CGFloat {
+            if ellipse {
+                // Along the ray from the middle, which is smooth everywhere.
+                let radius = hypot(dx / halfWidth, dy / halfHeight)
+                return radius > 1 ? hypot(dx, dy) * (1 - 1 / radius) : 0
+            }
+            return hypot(max(0, abs(dx) - halfWidth), max(0, abs(dy) - halfHeight))
+        }
+        let farthest = [canvas.minX, canvas.maxX].flatMap { x in
+            [canvas.minY, canvas.maxY].map { y in distance(x - box.midX, y - box.midY) }
+        }.max() ?? 0
+        let length = max(1, farthest * shape.gradient)
         for row in 0..<height {
             let dy = canvas.minY + (CGFloat(row) + 0.5) / CGFloat(height) * canvas.height - box.midY
             for column in 0..<width {
                 let dx = canvas.minX + (CGFloat(column) + 0.5) / CGFloat(width) * canvas.width - box.midX
-                // Distance from the middle, 1 at the border of the area.
-                let distance = ellipse
-                    ? hypot(dx / halfWidth, dy / halfHeight) : max(abs(dx) / halfWidth, abs(dy) / halfHeight)
-                var strength: CGFloat = 0
-                if distance > 1 {
-                    // The same distance where a ray through this point leaves the canvas.
-                    let toX = dx == 0 ? .infinity : ((dx > 0 ? canvas.maxX : canvas.minX) - box.midX) / dx
-                    let toY = dy == 0 ? .infinity : ((dy > 0 ? canvas.maxY : canvas.minY) - box.midY) / dy
-                    let edge = distance * max(1, min(toX, toY))
-                    strength = edge > 1 ? min(1, (distance - 1) / (edge - 1) / max(0.001, shape.gradient)) : 1
-                }
+                let part = min(1, distance(dx, dy) / length)
+                // Starts and ends gently, a straight ramp shows as an edge at both ends.
+                let strength = part * part * (3 - 2 * part)
                 bytes[row * context.bytesPerRow + column] = UInt8(strength * 255)
             }
         }

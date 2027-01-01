@@ -96,6 +96,8 @@ struct Unchecked<Value>: @unchecked Sendable {
 /// 1. `selection` is only a border, nothing has happened to the pixels
 /// 2. `layer` floats over the image: a pasted one, or the pixels of the selection once they are
 ///    moved, resized or rotated. `beforeLayer` is the document to go back to
+///    when it is given up. Every change of the layer is a step of its own (`layerUndo`),
+///    these steps end with the layer
 /// 3. `placeLayer` paints it into the image (one undo step), `cancelLayer` gives it up
 @MainActor final class EditorModel: ObservableObject {
     struct Encoded {
@@ -115,7 +117,18 @@ struct Unchecked<Value>: @unchecked Sendable {
     @Published var document: ImageDocument { didSet { scheduleEncode() } }
     /// The selected area, always inside the canvas.
     @Published var selection: CGRect? { didSet { if selection != oldValue { selectionBlurID = nil } } }
-    @Published private(set) var layer: FloatingLayer? { didSet { scheduleEncode() } }
+    @Published private(set) var layer: FloatingLayer? {
+        didSet {
+            if layer == nil { forgetLayerSteps() }
+            scheduleEncode()
+        }
+    }
+    @Published private var layerUndo: [FloatingLayer] = []
+    @Published private var layerRedo: [FloatingLayer] = []
+    /// The selection the layer was taken from, nil for a pasted image.
+    private var liftedFrom: CGRect?
+    /// The last step is a drag of the blur slider, which goes on as the same step.
+    private var blurringLayer = false
     private var beforeLayer: ImageDocument?
     /// The blur made with the slider for the current selection.
     private var selectionBlurID: UUID?
@@ -360,7 +373,39 @@ struct Unchecked<Value>: @unchecked Sendable {
         if !copy { document = next }
         self.selection = nil
         layer = lifted
+        liftedFrom = selection
     }
+
+    /// Call after a change of the layer, with the layer before it: makes one undo step of it.
+    func recordLayerStep(from before: FloatingLayer) {
+        guard let layer, !layer.looksLike(before) else { return }
+        layerUndo.append(before)
+        layerRedo = []
+        blurringLayer = false
+    }
+
+    private func undoLayerStep() {
+        guard let layer, let before = layerUndo.popLast() else { return cancelLayer() }
+        if layerUndo.isEmpty, let area = liftedFrom {
+            // Taking the pixels out was no step the user has seen, so it goes back with the first one.
+            cancelLayer()
+            selection = area
+            return
+        }
+        layerRedo.append(layer)
+        blurringLayer = false
+        self.layer = before
+    }
+
+    private func forgetLayerSteps() {
+        layerUndo = []
+        layerRedo = []
+        liftedFrom = nil
+        blurringLayer = false
+    }
+
+    var canUndoNow: Bool { layer != nil || canUndo }
+    var canRedoNow: Bool { layer == nil ? canRedo : !layerRedo.isEmpty }
 
     /// Ignored when the image would get too large with it.
     func setLayer(_ changed: FloatingLayer) {
@@ -391,9 +436,14 @@ struct Unchecked<Value>: @unchecked Sendable {
         get { Double((layer?.blur ?? shape(selectionBlurID)?.amount ?? 0) / maxAmount * 100) }
         set {
             let radius = CGFloat(newValue) / 100 * maxAmount
-            if var changed = layer {
+            if let before = layer {
+                var changed = before
                 changed.setBlur(radius)
                 layer = changed
+                if !blurringLayer {
+                    recordLayerStep(from: before)
+                    blurringLayer = !changed.looksLike(before)
+                }
             } else if let id = selectionBlurID, shape(id) != nil {
                 if radius > 0 { update(id) { $0.amount = radius } } else { remove(id) }
             } else if let selection, radius > 0 {
@@ -412,9 +462,11 @@ struct Unchecked<Value>: @unchecked Sendable {
     /// Flips or turns the selected area, or the whole image when there is none.
     func turn(_ turn: ImageTurn) {
         liftSelection()
-        if var changed = layer {
+        if let before = layer {
+            var changed = before
             changed.turn(turn)
             setLayer(changed)
+            recordLayerStep(from: before)
         } else {
             if tool == .crop { tool = .select }
             checkpoint()
@@ -490,15 +542,22 @@ struct Unchecked<Value>: @unchecked Sendable {
     }
 
     func undo() {
-        // A layer which is not placed yet is the last thing that happened.
-        if layer != nil { return cancelLayer() }
+        // What was done to a layer goes back one by one, then the layer itself.
+        if layer != nil { return undoLayerStep() }
         guard let snapshot = undoStack.popLast() else { return }
         redoStack.append(document)
         restore(snapshot)
     }
 
     func redo() {
-        guard layer == nil, let snapshot = redoStack.popLast() else { return }
+        if let layer {
+            guard let next = layerRedo.popLast() else { return }
+            layerUndo.append(layer)
+            blurringLayer = false
+            self.layer = next
+            return
+        }
+        guard let snapshot = redoStack.popLast() else { return }
         undoStack.append(document)
         restore(snapshot)
     }

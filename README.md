@@ -68,9 +68,15 @@ while you drag. A vertical bar over the image compares both: left of it the imag
 encoded result; drag it, its place is remembered for the next image, like the size and place of the editor window. Nothing is stored until **Save as Version** (⌘S): the result is added under the original as a
 version, the original stays untouched. Versions are listed with → and hidden with ←.
 
+**Text.** With the text tool a click starts a text, a drag draws a box for it in which the lines wrap. The handles of a
+selected text change the box later; it gets higher when the text needs more room. ⌥ Enter starts a new line.
+
+**Pixelate and blur.** A selected box has handles on all sides and a round knob which rotates it (or ⌥ on a handle), ⇧ in
+steps of 15°. The blur made with the slider of a selected area is such a box too: pick it with the select tool.
+
 **Joining images.** ⌘V in the editor puts another image over the one which is edited; the history can be opened over
 the editor and pasted from as into any other app. Move the image anywhere: over an edge the canvas grows with it, and at
-the edge of the window the view scrolls along. ↩ places it, ⎋ drops it, then the next one can be pasted.
+the edge of the window the view scrolls along. ⌘Z takes back the last change of it, Enter places it, Esc drops it, then the next one can be pasted.
 
 **Selected area.** The area tool (M, or ⌘A for everything) works the same way on a part of the image, and has a slider
 for blur. The line under the image shows what the modifiers do at the moment, its button lists all shortcuts:
@@ -85,7 +91,7 @@ for blur. The line under the image shows what the modifiers do at the moment, it
 | ⌥ on a handle, or the round knob | rotate, ⇧ in steps of 15° | the same |
 | ⌘ | no snapping to edges and middles | the same |
 
-⌫ deletes the selected shape or erases the area. ⎋ first drops the selection, then closes the window, and asks when
+⌫ deletes the selected shape or erases the area. Esc first drops the selection, then closes the window, and asks when
 there are changes. Zoom with a pinch, ⌘ scroll or ⌘+ ⌘−, ⌘0 fits the image into the window.
 
 **Pasting an image.** ↩ or a double click on an image shows a small menu, ↩ again takes the first choice:

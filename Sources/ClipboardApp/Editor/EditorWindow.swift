@@ -180,11 +180,11 @@ struct EditorView: View {
             turnButton("rotate.left", "Rotate left by 90°", .counterclockwise)
             turnButton("rotate.right", "Rotate right by 90°", .clockwise)
             Button { model.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!model.canUndo && model.layer == nil)
+                .disabled(!model.canUndoNow)
                 .keyboardShortcut("z", modifiers: .command)
                 .help("Undo")
             Button { model.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!model.canRedo || model.layer != nil)
+                .disabled(!model.canRedoNow)
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .help("Redo")
         }

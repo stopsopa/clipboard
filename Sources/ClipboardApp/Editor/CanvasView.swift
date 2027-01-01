@@ -30,7 +30,12 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case stroke(UUID)
         case move(UUID, from: ImageDocument, at: CGPoint, started: Bool)
         case endpoint(UUID, isStart: Bool, started: Bool)
+        /// The box of a redaction. No handle: rotates it.
+        case box(UUID, CropHandle?, from: Annotation, at: CGPoint, started: Bool)
         case crop(CropHandle, from: CGRect, at: CGPoint)
+        /// Draws the rectangle for a new text. A click without a drag writes without one.
+        case textArea(at: CGPoint)
+        case textBox(UUID, CropHandle, from: ImageDocument, at: CGPoint, started: Bool)
         case compare
         case marquee(at: CGPoint)
         case border(CropHandle, from: CGRect, at: CGPoint)
@@ -50,6 +55,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var drag = Drag.none
     private var textField: NSTextField?
     private var textOrigin = CGPoint.zero
+    /// The rectangle of the text which is written, zero without one.
+    private var textBox = CGSize.zero
+    /// The rectangle while it is drawn.
+    private var pendingTextArea: CGRect?
     /// The text shape taken out of the model while it is edited.
     private var editedShape: Annotation?
 
@@ -232,6 +241,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         drawComparison(in: frame, context)
         drawSelection()
+        drawTextArea()
         drawCropFrame(in: frame)
         drawArea(in: frame)
         drawGuides()
@@ -281,21 +291,91 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func drawSelection() {
         guard let shape = model.shape(model.selectedID) else { return }
         NSColor.controlAccentColor.setStroke()
+        if shape.isRotatable { return drawBox(shape) }
         let isEffect = shape.hasEndpoints && !shape.growsCanvas
         if !shape.hasEndpoints || isEffect {
             let outline = NSBezierPath(rect: toView(shape.bounds).insetBy(dx: -3, dy: -3))
             outline.setLineDash([4, 3], count: 2, phase: 0)
             outline.stroke()
+            if shape.text != nil {
+                for handle in Self.textHandles(toView(shape.bounds)) {
+                    drawHandle(at: handle.point(in: toView(shape.bounds).insetBy(dx: -3, dy: -3)), side: 8)
+                }
+            }
             if !isEffect { return }
         }
         for point in [shape.start, shape.end] {
-            let center = toView(point)
-            let handle = NSBezierPath(ovalIn: NSRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
-            NSColor.white.setFill()
-            handle.fill()
-            handle.lineWidth = 1.5
-            handle.stroke()
+            drawHandle(at: toView(point), side: 10)
         }
+    }
+
+    /// A redaction has all handles and the knob of a selected area.
+    private func drawBox(_ shape: Annotation) {
+        let outline = NSBezierPath()
+        let corners = [CropHandle.topLeft, .topRight, .bottomRight, .bottomLeft].map { toView(shape.point(of: $0)) }
+        outline.move(to: corners[0])
+        corners.dropFirst().forEach { outline.line(to: $0) }
+        outline.close()
+        outline.setLineDash([4, 3], count: 2, phase: 0)
+        outline.stroke()
+        let knob = knobPlace(top: toView(shape.point(of: .top)), angle: shape.angle)
+        let stem = NSBezierPath()
+        stem.move(to: toView(shape.point(of: .top)))
+        stem.line(to: knob)
+        stem.stroke()
+        for handle in CropHandle.allCases where handle != .move { drawHandle(at: toView(shape.point(of: handle)), side: 9) }
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(ovalIn: NSRect(x: knob.x - 5.5, y: knob.y - 5.5, width: 11, height: 11)).fill()
+    }
+
+    /// A press on a handle or the knob of the selected redaction, nil beside them.
+    private func boxDrag(_ shape: Annotation, at point: CGPoint, option: Bool) -> Drag? {
+        let place = toView(point)
+        func near(_ other: CGPoint) -> Bool { hypot(other.x - place.x, other.y - place.y) <= 9 }
+        if near(knobPlace(top: toView(shape.point(of: .top)), angle: shape.angle)) {
+            return .box(shape.id, nil, from: shape, at: point, started: false)
+        }
+        let handle = CropHandle.allCases.first { $0 != .move && near(toView(shape.point(of: $0))) }
+        return handle.map { .box(shape.id, option ? nil : $0, from: shape, at: point, started: false) }
+    }
+
+    private func drawHandle(at center: CGPoint, side: CGFloat) {
+        let handle = NSBezierPath(
+            ovalIn: NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side))
+        NSColor.white.setFill()
+        handle.fill()
+        handle.lineWidth = 1.5
+        handle.stroke()
+    }
+
+    /// The handles of a text which covers `rect` of the view. A small one has only its corners,
+    /// otherwise nothing of it would be left to drag.
+    private static func textHandles(_ rect: CGRect) -> [CropHandle] {
+        CropHandle.allCases.filter {
+            switch $0 {
+            case .move: false
+            case .top, .bottom: rect.width >= 60
+            case .left, .right: rect.height >= 30
+            default: true
+            }
+        }
+    }
+
+    private func textHandle(of shape: Annotation?, at place: CGPoint) -> CropHandle? {
+        guard let shape, shape.text != nil else { return nil }
+        let rect = toView(shape.bounds)
+        return Self.textHandles(rect).first {
+            let center = $0.point(in: rect.insetBy(dx: -3, dy: -3))
+            return hypot(center.x - place.x, center.y - place.y) <= 7
+        }
+    }
+
+    private func drawTextArea() {
+        guard let pendingTextArea else { return }
+        NSColor.controlAccentColor.setStroke()
+        let outline = NSBezierPath(rect: toView(pendingTextArea))
+        outline.setLineDash([4, 3], count: 2, phase: 0)
+        outline.stroke()
     }
 
     private func drawCropFrame(in frame: CGRect) {
@@ -425,6 +505,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         } else {
             return nil
         }
+        return knobPlace(top: top, angle: angle)
+    }
+
+    /// `top` is the middle of the upper side.
+    private func knobPlace(top: CGPoint, angle: CGFloat) -> CGPoint {
         // Inside when there is no room above, for example with everything selected.
         let fits = bounds.insetBy(dx: 8, dy: 8)
             .contains(CGPoint(x: top.x + sin(angle) * Self.knobDistance, y: top.y - cos(angle) * Self.knobDistance))
@@ -445,6 +530,18 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             hypot(point.x - other.x, point.y - other.y) <= distance / zoom
         }
 
+        if model.tool == .select || model.tool == .text, let selected = model.shape(model.selectedID),
+           let handle = textHandle(of: selected, at: toView(point)) {
+            return drag = .textBox(selected.id, handle, from: model.document, at: point, started: false)
+        }
+
+        // Also right after drawing it, while the tool is still the same.
+        if model.tool == .select || model.tool == .redact, let selected = model.shape(model.selectedID),
+           selected.isRotatable,
+           let box = boxDrag(selected, at: point, option: event.modifierFlags.contains(.option)) {
+            return drag = box
+        }
+
         switch model.tool {
         case .area:
             areaMouseDown(event, at: point)
@@ -454,7 +551,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                 ?? (rect.contains(point) ? .move : nil)
             if let handle { drag = .crop(handle, from: rect, at: point) }
         case .select:
-            if let selected = model.shape(model.selectedID), selected.hasEndpoints {
+            if let selected = model.shape(model.selectedID), selected.hasEndpoints, !selected.isRotatable {
                 if near(selected.start, 8) { return drag = .endpoint(selected.id, isStart: true, started: false) }
                 if near(selected.end, 8) { return drag = .endpoint(selected.id, isStart: false, started: false) }
             }
@@ -463,12 +560,17 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             }
             model.select(hit.id)
             if event.clickCount == 2, hit.text != nil {
-                beginText(at: hit.start, editing: hit)
+                beginText(at: hit.start, box: hit.box, editing: hit)
             } else {
                 drag = .move(hit.id, from: model.document, at: point, started: false)
             }
         case .text:
-            beginText(at: point, editing: nil)
+            if let hit = model.shapes.last(where: { $0.text != nil && $0.contains(point, tolerance: 0) }) {
+                beginText(at: hit.start, box: hit.box, editing: hit)
+            } else {
+                model.select(nil)
+                drag = .textArea(at: point)
+            }
         case .badge, .stamp:
             model.checkpoint()
             let shape = model.newShape(
@@ -598,6 +700,33 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             }
             if next.shapes[index].growsCanvas { next.expand(toInclude: next.shapes[index].bounds) }
             model.document = next
+        case .box(let id, let handle, let from, let start, let started):
+            if !started { model.checkpoint() }
+            drag = .box(id, handle, from: from, at: start, started: true)
+            model.update(id) {
+                if let handle {
+                    $0.resizeBox(
+                        handle, from: from, by: moved(from: start, to: point, oneAxis: false), keepRatio: shift)
+                } else {
+                    $0.angle = Self.rotated(
+                        from.angle, around: from.center, from: start, to: point, steps: shift, snaps: snaps)
+                }
+            }
+        case .textArea(let start):
+            pendingTextArea = CGRect(
+                x: min(start.x, point.x), y: min(start.y, point.y), width: abs(point.x - start.x),
+                height: abs(point.y - start.y))
+            needsDisplay = true
+        case .textBox(let id, let handle, let from, let start, let started):
+            if !started { model.checkpoint() }
+            drag = .textBox(id, handle, from: from, at: start, started: true)
+            guard let index = from.shapes.firstIndex(where: { $0.id == id }) else { return }
+            var next = from
+            next.shapes[index].resizeText(
+                handle, from: from.shapes[index], by: moved(from: start, to: point, oneAxis: false))
+            // A narrow rectangle gets high, the end of the text must not be cut off.
+            next.expand(toInclude: next.shapes[index].bounds)
+            model.document = next
         case .marquee(let start):
             let end = clampedToCanvas(Self.constrain(point, from: start, kind: .rectangle, shift))
             let rect = CGRect(
@@ -668,18 +797,26 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             layer.clip(
                 handle, by: moved(from: start, to: point, oneAxis: shift && handle == .move), keepRatio: shift)
         case .rotate:
-            let before = atan2(start.y - from.center.y, start.x - from.center.x)
-            let now = atan2(point.y - from.center.y, point.x - from.center.x)
-            var angle = from.angle + now - before
-            let step: CGFloat = shift ? .pi / 12 : .pi / 2
-            let nearest = (angle / step).rounded() * step
-            // Without Shift only the right angles pull, and only from close by.
-            if shift || (snaps && abs(angle - nearest) < .pi / 90) { angle = nearest }
-            // A full turn is no turn: only an angle of exactly 0 keeps the pixels sharp.
-            angle = angle.remainder(dividingBy: 2 * .pi)
-            layer.angle = abs(angle) < 1e-6 ? 0 : angle
+            layer.angle = Self.rotated(
+                from.angle, around: from.center, from: start, to: point, steps: shift, snaps: snaps)
         }
         model.setLayer(layer)
+    }
+
+    /// The angle after the mouse went from `start` to `point` around `center`. `steps`: 15 degrees.
+    private static func rotated(
+        _ old: CGFloat, around center: CGPoint, from start: CGPoint, to point: CGPoint, steps: Bool, snaps: Bool
+    ) -> CGFloat {
+        let before = atan2(start.y - center.y, start.x - center.x)
+        let now = atan2(point.y - center.y, point.x - center.x)
+        var angle = old + now - before
+        let step: CGFloat = steps ? .pi / 12 : .pi / 2
+        let nearest = (angle / step).rounded() * step
+        // Without Shift only the right angles pull, and only from close by.
+        if steps || (snaps && abs(angle - nearest) < .pi / 90) { angle = nearest }
+        // A full turn is no turn: only an angle of exactly 0 keeps the pixels sharp.
+        angle = angle.remainder(dividingBy: 2 * .pi)
+        return abs(angle) < 1e-6 ? 0 : angle
     }
 
     /// With a fixed ratio only one of the two sides of a corner can meet a guide, the nearer one.
@@ -717,7 +854,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         // showing it, otherwise it gets lost and there is no way to drag anything back to it.
         let anchor: CGRect?
         switch drag {
-        case .none, .compare, .layer(.rotate, _, _), .lift: return .zero
+        case .none, .compare, .layer(.rotate, _, _), .box(_, nil, _, _, _), .lift: return .zero
         case .layer(.move, _, _), .layer(.resize, _, _): anchor = toView(model.document.canvas)
         case .move(let id, let from, _, _):
             anchor = model.shape(id)?.growsCanvas == true ? toView(from.canvas) : nil
@@ -783,7 +920,15 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                 model.undo()
             }
         }
+        if case .layer(_, let from, _) = drag { model.recordLayerStep(from: from) }
         if case .compare = drag { model.onCompareChanged?(model.compare) }
+        var newText: (origin: CGPoint, box: CGSize)?
+        if case .textArea(let start) = drag {
+            // A few points are a click with an unsteady hand.
+            let area = pendingTextArea.flatMap { $0.width * zoom >= 12 ? $0 : nil }
+            newText = (area?.origin ?? start, area?.size ?? .zero)
+            pendingTextArea = nil
+        }
         drag = .none
         guides = SnapMath.Result()
         // A zoomed view stays where the drag has scrolled it, a fitted one shows all of the image again.
@@ -791,6 +936,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         frozen = nil
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
+        if let newText { beginText(at: newText.origin, box: newText.box, editing: nil) }
     }
 
     /// Shift: lines snap to every 45 degrees, rectangles and ovals get equal sides.
@@ -809,7 +955,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: Text
 
-    private func beginText(at origin: CGPoint, editing shape: Annotation?) {
+    private func beginText(at origin: CGPoint, box: CGSize, editing shape: Annotation?) {
         let size = (shape?.fontSize ?? model.fontSize) * zoom
         let field = NSTextField(string: shape?.text ?? "")
         field.font = Annotation.font(size: size)
@@ -818,21 +964,35 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         field.backgroundColor = NSColor.white.withAlphaComponent(0.25)
         field.placeholderString = "Text"
         field.delegate = self
-        let position = toView(origin)
-        // The field insets its text by 2 points, so the text doesn't jump when it is committed.
-        field.frame = NSRect(
-            x: position.x - 2, y: position.y, width: max(120, bounds.maxX - position.x - 8),
-            height: ceil(size * 1.25) + 2)
+        field.usesSingleLineMode = false
+        field.cell?.wraps = box.width > 0
+        field.cell?.isScrollable = box.width <= 0
         if let shape {
             model.checkpoint()
             model.remove(shape.id)
         }
         editedShape = shape
         textOrigin = origin
+        textBox = box
         textField = field
+        layoutTextField()
         addSubview(field)
         window?.makeFirstResponder(field)
     }
+
+    /// Puts the field over the place of the text, as high as what is written in it so far.
+    private func layoutTextField() {
+        guard let field = textField, let font = field.font else { return }
+        let position = toView(textOrigin), line = ceil(font.pointSize * 1.25)
+        // The field insets its text by 2 points, so the text doesn't jump when it is committed.
+        let width = textBox.width > 0 ? textBox.width * zoom : max(116, bounds.maxX - position.x - 12)
+        let text = NSAttributedString(string: field.stringValue, attributes: [.font: font])
+        let needed = textBox.width > 0 ? Annotation.height(of: text, width: width) : text.size().height
+        field.frame = NSRect(
+            x: position.x - 2, y: position.y, width: width + 4, height: max(line, needed, textBox.height * zoom) + 2)
+    }
+
+    func controlTextDidChange(_ notification: Notification) { layoutTextField() }
 
     private func commitText() {
         guard let field = textField else { return }
@@ -847,6 +1007,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             kind: .text(text), start: textOrigin, end: textOrigin, color: model.color,
             lineWidth: model.lineWidth, fontSize: model.fontSize)
         shape.kind = .text(text)
+        shape.box = textBox
         if edited == nil { model.checkpoint() }
         model.shapes.append(shape)
         model.select(shape.id)
@@ -933,10 +1094,13 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
         let delta = CGSize(width: x * step, height: y * step)
         model.liftSelection()
-        if var layer = model.layer {
+        if let before = model.layer {
+            var layer = before
             layer.center.x += delta.width
             layer.center.y += delta.height
             model.setLayer(layer)
+            // A key which is held down is one step.
+            if !event.isARepeat { model.recordLayerStep(from: before) }
         } else if let id = model.selectedID, let shape = model.shape(id) {
             if !event.isARepeat { model.checkpoint() }
             var next = model.document

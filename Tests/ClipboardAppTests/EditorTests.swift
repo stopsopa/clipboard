@@ -105,6 +105,92 @@ import Testing
         #expect(model.layer?.bounds.maxX == 400)
     }
 
+    @Test func undoGoesBackStepByStepBeforePlacing() {
+        model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        let pasted = CGRect(x: 150, y: 100, width: 100, height: 100)
+        drag((200, 150), (220, 150))
+        drag((270, 200), (290, 220))
+        for value in [10.0, 30, 50] { model.areaBlur = value }
+        model.turn(.flipHorizontal)
+        // A click without a drag is no step.
+        drag((220, 150), (220, 150))
+        model.undo()
+        #expect(abs(model.areaBlur - 50) < 0.001)
+        model.undo()
+        #expect(model.areaBlur == 0 && model.layer?.bounds == CGRect(x: 170, y: 100, width: 120, height: 120))
+        model.undo()
+        #expect(model.layer?.bounds == pasted.offsetBy(dx: 20, dy: 0))
+        model.undo()
+        #expect(model.layer?.bounds == pasted)
+        model.redo()
+        #expect(model.layer?.bounds == pasted.offsetBy(dx: 20, dy: 0))
+        // A new change ends what could be done again.
+        drag((220, 150), (220, 160))
+        #expect(!model.canRedoNow)
+        model.undo()
+        model.undo()
+        #expect(model.layer?.bounds == pasted)
+        model.undo()
+        #expect(model.layer == nil && !model.hasChanges)
+    }
+
+    @Test func undoOfAMovedAreaBringsTheSelectionBack() {
+        model.tool = .area
+        drag((50, 50), (150, 150))
+        let area = model.selection
+        drag((100, 100), (120, 100))
+        drag((120, 100), (140, 100))
+        model.undo()
+        #expect(model.layer?.bounds.minX == 70)
+        model.undo()
+        #expect(model.layer == nil && model.selection == area && !model.hasChanges)
+    }
+
+    private func write(_ text: String) {
+        canvas.subviews.compactMap { $0 as? NSTextField }.first?.stringValue = text
+        // A click elsewhere ends the writing, with a tool which adds nothing.
+        model.tool = .select
+        drag((395, 295), (395, 295))
+    }
+
+    @Test func blurBoxRotatesAndResizes() {
+        model.tool = .redact
+        drag((100, 100), (200, 140))
+        // The knob is 26 points above the top side; to the right of the middle it is a quarter turn.
+        drag((150, 74), (196, 120), [.shift, .command])
+        #expect(model.shapes.count == 1 && abs(model.shapes[0].angle - .pi / 2) < 0.001)
+        #expect(abs(model.shapes[0].bounds.width - 40) < 0.001 && abs(model.shapes[0].bounds.height - 100) < 0.001)
+        // Its right side looks down.
+        drag((150, 170), (150, 190))
+        #expect(abs(model.shapes[0].bounds.maxY - 190) < 0.001 && abs(model.shapes[0].bounds.minY - 70) < 0.001)
+        model.undo()
+        model.undo()
+        #expect(model.shapes[0].angle == 0 && model.shapes[0].frame == CGRect(x: 100, y: 100, width: 100, height: 40))
+    }
+
+    @Test func textIsWrittenInADrawnBox() {
+        model.tool = .text
+        drag((50, 50), (170, 90))
+        write("several words which need more than one line")
+        #expect(model.shapes.count == 1)
+        let first = model.shapes[0].bounds
+        #expect(first.origin == CGPoint(x: 50, y: 50) && first.width == 120 && first.height > 40)
+
+        // The right side, in the middle of its height; the outline is 3 points outside.
+        model.select(model.shapes[0].id)
+        drag((173, first.midY), (273, first.midY))
+        #expect(model.shapes[0].bounds.width == 220 && model.shapes[0].bounds.height <= first.height)
+        model.undo()
+        #expect(model.shapes[0].bounds == first)
+    }
+
+    @Test func clickWritesWithoutABox() {
+        model.tool = .text
+        drag((50, 50), (50, 50))
+        write("short")
+        #expect(model.shapes.count == 1 && model.shapes[0].box == .zero)
+    }
+
     @Test func cornerSnapsWithItsRatio() {
         model.paste(Self.image(100, 50), at: CGPoint(x: 200, y: 150))
         // 4 pixels before the bottom edge of the image: the height meets it, the width follows.

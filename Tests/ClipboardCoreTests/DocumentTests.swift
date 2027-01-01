@@ -116,6 +116,42 @@ private func stripes(_ width: Int = 64, _ height: Int = 64) -> CGImage {
     }
 }
 
+@Suite struct TextBoxTests {
+    private func text(_ width: CGFloat) -> Annotation {
+        var text = Annotation(
+            kind: .text("several words which need more than one line"), start: CGPoint(x: 10, y: 10), end: .zero,
+            fontSize: 20)
+        text.box.width = width
+        return text
+    }
+
+    @Test func narrowBoxWraps() throws {
+        let free = text(0).bounds, wrapped = text(120).bounds
+        #expect(wrapped.width == 120 && wrapped.height > free.height * 2.5)
+        // Nothing is drawn beside the box, and something in its last line.
+        let image = try #require(ImageDocument(image: plain(500, 300, white), shapes: [text(120)]).flatten())
+        func drawn(_ columns: Range<Int>, _ rows: Range<Int>) -> Bool {
+            rows.contains { y in columns.contains { pixel(image, $0, y)[1] < 200 } }
+        }
+        #expect(!drawn(132..<300, 10..<60))
+        #expect(drawn(10..<130, Int(wrapped.maxY) - 20..<Int(wrapped.maxY)))
+    }
+
+    @Test func handlesKeepTheOppositeSide() {
+        let before = text(200)
+        var changed = before
+        changed.resizeText(.left, from: before, by: CGSize(width: 80, height: 50))
+        #expect(changed.bounds.minX == 90 && changed.bounds.maxX == 210 && changed.bounds.minY == 10)
+        #expect(changed.bounds.height > before.bounds.height)
+        // Pushed down further than the text is high: the bottom stays.
+        changed = before
+        changed.resizeText(.top, from: before, by: CGSize(width: 0, height: 500))
+        #expect(changed.bounds == before.bounds)
+        changed.resizeText(.bottom, from: before, by: CGSize(width: 0, height: 40))
+        #expect(changed.bounds.height == before.bounds.height + 40)
+    }
+}
+
 @Suite struct EffectTests {
     private func redacted(_ redaction: Annotation.Redaction, brush: Bool) throws -> CGImage {
         var shape = Annotation(
@@ -137,6 +173,22 @@ private func stripes(_ width: Int = 64, _ height: Int = 64) -> CGImage {
         }
     }
 
+    @Test func rotatedRedactionHidesOnlyItsBox() throws {
+        var shape = Annotation(
+            kind: .redact(.pixelate, brush: false), start: CGPoint(x: 12, y: 28), end: CGPoint(x: 52, y: 36))
+        shape.amount = 8
+        shape.angle = .pi / 2
+        let image = try #require(ImageDocument(image: stripes(), shapes: [shape]).flatten())
+        func hidden(_ x: Int, _ y: Int) -> Bool { abs(pixel(image, x, y)[0] - pixel(image, x + 1, y)[0]) < 12 }
+        // It stands upright now.
+        #expect(hidden(31, 16) && hidden(31, 48) && !hidden(16, 32) && !hidden(46, 32))
+        #expect(shape.contains(CGPoint(x: 32, y: 14), tolerance: 0) && !shape.contains(CGPoint(x: 14, y: 32), tolerance: 0))
+
+        var longer = shape
+        longer.resizeBox(.right, from: shape, by: CGSize(width: 0, height: 10), keepRatio: false)
+        #expect(abs(longer.bounds.maxY - 62) < 0.001 && abs(longer.bounds.minY - shape.bounds.minY) < 0.001)
+    }
+
     @Test func spotlightDimsOutsideWithAGradient() throws {
         var shape = Annotation(
             kind: .spotlight(ellipse: false), start: CGPoint(x: 40, y: 40), end: CGPoint(x: 60, y: 60))
@@ -151,7 +203,21 @@ private func stripes(_ width: Int = 64, _ height: Int = 64) -> CGImage {
             shape.gradient = 1
             shape.amount = amount
             let soft = try row(shape)
-            #expect(soft[0] == 255 && soft[1] > 230 && soft[1] > soft[2] && soft[2] > soft[3] && soft[3] < 145)
+            #expect(soft[0] == 255 && soft[1] > 230 && soft[1] > soft[2] && soft[2] > soft[3] && soft[3] < 175)
+        }
+    }
+
+    /// The area is near the right edge, the light must not be squeezed there.
+    @Test func spotlightFadesTheSameInAllDirections() throws {
+        for ellipse in [false, true] {
+            var shape = Annotation(
+                kind: .spotlight(ellipse: ellipse), start: CGPoint(x: 140, y: 80), end: CGPoint(x: 160, y: 100))
+            shape.dim = 1
+            shape.gradient = 0.5
+            let image = try #require(ImageDocument(image: plain(200, 200, white), shapes: [shape]).flatten())
+            let around = [(105, 90), (194, 90), (149, 45), (149, 134)].map { pixel(image, $0.0, $0.1)[0] }
+            #expect(around.max()! - around.min()! < 12 && around[0] < 200, "\(around)")
+            #expect(pixel(image, 1, 198)[0] < 5)
         }
     }
 
