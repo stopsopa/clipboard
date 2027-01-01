@@ -4,15 +4,44 @@ import ClipboardCore
 import Combine
 
 /// The drawing area of the editor: shows the image with the shapes over it and turns the
-/// mouse into shapes, moves and the crop frame. All state lives in `EditorModel`.
+/// mouse into shapes, moves and the crop frame. All state lives in `EditorModel`, except for
+/// what is only about looking at it: zoom, scrolling and the alignment guides.
+///
+/// Modifiers mean the same for a pasted image and a selected area:
+/// - none: the pixels (drag inside moves them, a handle resizes them)
+/// - Control: only the border (clips a floating image, changes which area is selected)
+/// - Option: a handle rotates, a drag inside moves a copy
+/// - Shift: constrains (ratio, one direction, steps of 15 degrees)
+/// - Command: no snapping
 final class CanvasView: NSView, NSTextFieldDelegate {
+    /// What a drag does to a floating layer.
+    private enum LayerDrag {
+        case move, rotate
+        case resize(CropHandle), clip(CropHandle)
+    }
+
+    /// Places are in the image; a drag always starts again from the state at its beginning, so
+    /// nothing adds up and going back with the mouse undoes it.
     private enum Drag {
         case none
         case create(UUID)
-        case move(UUID, last: CGPoint, started: Bool)
+        /// Freehand: the way of the mouse is added to the points of the shape.
+        case stroke(UUID)
+        case move(UUID, from: ImageDocument, at: CGPoint, started: Bool)
         case endpoint(UUID, isStart: Bool, started: Bool)
         case crop(CropHandle, from: CGRect, at: CGPoint)
         case compare
+        case marquee(at: CGPoint)
+        case border(CropHandle, from: CGRect, at: CGPoint)
+        /// On the selected area: its pixels are taken out only when the mouse really moves.
+        case lift(LayerDrag, copy: Bool, at: CGPoint)
+        case layer(LayerDrag, from: FloatingLayer, at: CGPoint)
+    }
+
+    private struct Viewport {
+        var zoom: CGFloat
+        /// The place in the image which is in the middle of the view.
+        var center: CGPoint
     }
 
     private let model: EditorModel
@@ -23,7 +52,20 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     /// The text shape taken out of the model while it is edited.
     private var editedShape: Annotation?
 
+    private let effects = EffectCache()
+    /// Set by zooming and scrolling. Without it the whole image is fitted into the view.
+    private var manual: Viewport?
+    /// The viewport during a drag. It must not follow the growing canvas, otherwise the image
+    /// would shrink away under the mouse.
+    private var frozen: Viewport?
+    private var guides = SnapMath.Result()
+    private var autoscroll: Timer?
+    private var lastDragEvent: NSEvent?
+    private var loadingPaste = false
+
     private static let margin: CGFloat = 24
+    /// Distance of the rotation knob from the top side.
+    private static let knobDistance: CGFloat = 26
     private static let checker: NSColor = {
         let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             NSColor(white: 0.82, alpha: 1).setFill()
@@ -39,6 +81,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     init(model: EditorModel) {
         self.model = model
         super.init(frame: .zero)
+        clipsToBounds = true
         subscription = model.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -62,32 +105,33 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: Geometry: points of the view <-> pixels of the image
 
-    private var zoom: CGFloat {
+    private var viewport: Viewport {
+        if let current = frozen ?? manual { return current }
         let visible = model.visible
-        return max(0.01, min(
-            (bounds.width - 2 * Self.margin) / visible.width,
-            (bounds.height - 2 * Self.margin) / visible.height, 8))
+        return Viewport(
+            zoom: max(0.01, min(
+                (bounds.width - 2 * Self.margin) / visible.width,
+                (bounds.height - 2 * Self.margin) / visible.height, 8)),
+            center: CGPoint(x: visible.midX, y: visible.midY))
     }
+
+    private var zoom: CGFloat { viewport.zoom }
 
     /// Where the kept part of the image is drawn.
-    private var displayRect: CGRect {
-        let visible = model.visible, zoom = zoom
-        let size = CGSize(width: visible.width * zoom, height: visible.height * zoom)
-        return CGRect(
-            x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
-            width: size.width, height: size.height)
-    }
+    private var displayRect: CGRect { toView(model.visible) }
 
     private func toImage(_ point: CGPoint) -> CGPoint {
-        let frame = displayRect, visible = model.visible, zoom = zoom
+        let viewport = viewport
         return CGPoint(
-            x: visible.minX + (point.x - frame.minX) / zoom, y: visible.minY + (point.y - frame.minY) / zoom)
+            x: viewport.center.x + (point.x - bounds.midX) / viewport.zoom,
+            y: viewport.center.y + (point.y - bounds.midY) / viewport.zoom)
     }
 
     func toView(_ point: CGPoint) -> CGPoint {
-        let frame = displayRect, visible = model.visible, zoom = zoom
+        let viewport = viewport
         return CGPoint(
-            x: frame.minX + (point.x - visible.minX) * zoom, y: frame.minY + (point.y - visible.minY) * zoom)
+            x: bounds.midX + (point.x - viewport.center.x) * viewport.zoom,
+            y: bounds.midY + (point.y - viewport.center.y) * viewport.zoom)
     }
 
     private func toView(_ rect: CGRect) -> CGRect {
@@ -95,9 +139,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     /// The strip around the comparison bar which takes the mouse. No bar while cropping:
-    /// its handle would sit on the handles of the crop frame.
+    /// its handle would sit on the handles of the crop frame. The same for a selected area.
     private var compareGrip: CGRect? {
-        guard model.tool != .crop else { return nil }
+        guard model.tool != .crop, model.tool != .area else { return nil }
         let frame = displayRect
         return CGRect(
             x: frame.minX + frame.width * model.compare - 7, y: frame.minY, width: 14, height: frame.height)
@@ -105,6 +149,57 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     private func imagePoint(_ event: NSEvent) -> CGPoint {
         toImage(convert(event.locationInWindow, from: nil))
+    }
+
+    // MARK: Zoom and scrolling
+
+    private func setViewport(_ next: Viewport) {
+        let canvas = model.visible
+        manual = Viewport(
+            zoom: min(max(next.zoom, 0.02), 32),
+            // Some of the image always stays in sight.
+            center: CGPoint(
+                x: min(max(next.center.x, canvas.minX), canvas.maxX),
+                y: min(max(next.center.y, canvas.minY), canvas.maxY)))
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// `anchor` (in the view) keeps showing the same place of the image.
+    private func zoom(by factor: CGFloat, around anchor: CGPoint) {
+        commitText()
+        let place = toImage(anchor), next = min(max(zoom * factor, 0.02), 32)
+        setViewport(Viewport(zoom: next, center: CGPoint(
+            x: place.x - (anchor.x - bounds.midX) / next, y: place.y - (anchor.y - bounds.midY) / next)))
+    }
+
+    private func zoomToFit() {
+        commitText()
+        manual = nil
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard frozen == nil else { return }
+        zoom(by: 1 + event.magnification, around: convert(event.locationInWindow, from: nil))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard frozen == nil else { return }
+        // A wheel reports lines, a trackpad points.
+        let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
+        if event.modifierFlags.contains(.command) {
+            let factor = exp(event.scrollingDeltaY * step / 200)
+            return zoom(by: factor, around: convert(event.locationInWindow, from: nil))
+        }
+        // Everything is in sight, there is nowhere to go.
+        if manual == nil { return }
+        commitText()
+        var next = viewport
+        next.center.x -= event.scrollingDeltaX * step / next.zoom
+        next.center.y -= event.scrollingDeltaY * step / next.zoom
+        setViewport(next)
     }
 
     // MARK: Drawing
@@ -119,16 +214,20 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         context.saveGState()
         context.clip(to: frame)
-        draw(model.image, in: toView(model.full), context)
-        let visible = model.visible, zoom = zoom
-        context.translateBy(x: frame.minX - visible.minX * zoom, y: frame.minY - visible.minY * zoom)
+        let origin = toView(CGPoint.zero), zoom = zoom
+        context.translateBy(x: origin.x, y: origin.y)
         context.scaleBy(x: zoom, y: zoom)
-        ShapeRenderer.draw(model.shapes)
+        effects.draft = frozen != nil
+        ShapeRenderer.draw(model.document, cache: effects)
+        effects.prune(keeping: model.shapes)
+        model.layer?.draw(in: context)
         context.restoreGState()
 
         drawComparison(in: frame, context)
         drawSelection()
         drawCropFrame(in: frame)
+        drawArea(in: frame)
+        drawGuides()
     }
 
     /// Right of the bar: the encoded result, to judge what quality and size cost.
@@ -140,7 +239,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             context.clip(to: CGRect(x: x, y: frame.minY, width: frame.maxX - x, height: frame.height))
             Self.checker.setFill()
             frame.fill()
-            draw(result, in: frame, context)
+            ShapeRenderer.draw(result, in: toView(model.encoded?.area ?? model.visible), context)
             context.restoreGState()
         }
 
@@ -172,24 +271,15 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// The view is flipped, so an image has to be turned to stand upright.
-    private func draw(_ image: CGImage, in rect: CGRect, _ context: CGContext) {
-        context.saveGState()
-        context.translateBy(x: rect.minX, y: rect.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
-        context.restoreGState()
-    }
-
     private func drawSelection() {
         guard let shape = model.shape(model.selectedID) else { return }
         NSColor.controlAccentColor.setStroke()
-        if shape.text != nil {
+        let isEffect = shape.hasEndpoints && !shape.growsCanvas
+        if !shape.hasEndpoints || isEffect {
             let outline = NSBezierPath(rect: toView(shape.bounds).insetBy(dx: -3, dy: -3))
             outline.setLineDash([4, 3], count: 2, phase: 0)
             outline.stroke()
-            return
+            if !isEffect { return }
         }
         for point in [shape.start, shape.end] {
             let center = toView(point)
@@ -224,11 +314,123 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// The selected area or the floating layer: border, handles, rotation knob and size.
+    private func drawArea(in frame: CGRect) {
+        let corners: [CGPoint], size: CGSize, angle: CGFloat
+        let handles = CropHandle.allCases.filter { $0 != .move }
+        var centers: [(CropHandle, CGPoint)]
+        if let layer = model.layer {
+            corners = layer.corners.map { toView($0) }
+            size = layer.size
+            angle = layer.angle
+            centers = handles.map { ($0, toView(layer.point(of: $0))) }
+        } else if let selection = model.selection {
+            let rect = toView(selection)
+            corners = [CropHandle.topLeft, .topRight, .bottomRight, .bottomLeft].map { $0.point(in: rect) }
+            size = selection.size
+            angle = 0
+            centers = handles.map { ($0, $0.point(in: rect)) }
+            let shade = NSBezierPath(rect: frame)
+            shade.append(NSBezierPath(rect: rect))
+            shade.windingRule = .evenOdd
+            NSColor.black.withAlphaComponent(0.25).setFill()
+            shade.fill()
+        } else {
+            return
+        }
+
+        let border = NSBezierPath()
+        border.move(to: corners[0])
+        corners.dropFirst().forEach { border.line(to: $0) }
+        border.close()
+        // White under the colour, so the line is seen on light, dark and blue images.
+        border.lineWidth = 3
+        NSColor.white.withAlphaComponent(0.9).setStroke()
+        border.stroke()
+        border.lineWidth = 1.5
+        // Dashed while it is only a border, solid once the pixels are in the hand.
+        if model.layer == nil { border.setLineDash([6, 4], count: 2, phase: 0) }
+        NSColor.controlAccentColor.setStroke()
+        border.stroke()
+
+        if let knob = rotationKnob, let top = centers.first(where: { $0.0 == .top })?.1 {
+            let stem = NSBezierPath()
+            stem.move(to: top)
+            stem.line(to: knob)
+            stem.lineWidth = 1.5
+            stem.stroke()
+            centers.append((.move, knob))
+        }
+        for (handle, center) in centers {
+            // Sides are flat bars, corners (and the knob) are round.
+            let bar = handle == .top || handle == .bottom ? NSSize(width: 16, height: 7)
+                : handle == .left || handle == .right ? NSSize(width: 7, height: 16) : NSSize(width: 11, height: 11)
+            let path = NSBezierPath(
+                roundedRect: NSRect(x: -bar.width / 2, y: -bar.height / 2, width: bar.width, height: bar.height),
+                xRadius: min(bar.width, bar.height) / 2, yRadius: min(bar.width, bar.height) / 2)
+            var place = AffineTransform(translationByX: center.x, byY: center.y)
+            place.rotate(byRadians: angle)
+            path.transform(using: place)
+            (handle == .move ? NSColor.controlAccentColor : .white).setFill()
+            path.fill()
+            path.lineWidth = 1.5
+            (handle == .move ? NSColor.white : .controlAccentColor).setStroke()
+            path.stroke()
+        }
+
+        var text = "\(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
+        if angle != 0 {
+            let degrees = (angle * 180 / .pi).truncatingRemainder(dividingBy: 360)
+            text += String(format: "  %.1f°", degrees > 180 ? degrees - 360 : degrees < -180 ? degrees + 360 : degrees)
+        }
+        let caption = NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white,
+        ])
+        let width = caption.size().width + 12
+        let low = corners.map(\.y).max()! + 12, middle = (corners.map(\.x).min()! + corners.map(\.x).max()!) / 2
+        let box = NSRect(
+            x: min(max(middle - width / 2, 4), bounds.maxX - width - 4), y: min(max(low, 4), bounds.maxY - 22),
+            width: width, height: 18)
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
+        caption.draw(at: NSPoint(x: box.minX + 6, y: box.minY + 2))
+    }
+
+    private func drawGuides() {
+        NSColor.systemPink.setFill()
+        if let x = guides.x {
+            NSRect(x: toView(CGPoint(x: x, y: 0)).x - 0.5, y: 0, width: 1, height: bounds.height).fill()
+        }
+        if let y = guides.y {
+            NSRect(x: 0, y: toView(CGPoint(x: 0, y: y)).y - 0.5, width: bounds.width, height: 1).fill()
+        }
+    }
+
+    /// Where the knob which rotates is drawn, in the view.
+    private var rotationKnob: CGPoint? {
+        let top: CGPoint, angle: CGFloat
+        if let layer = model.layer {
+            top = toView(layer.point(of: .top))
+            angle = layer.angle
+        } else if let selection = model.selection {
+            top = toView(CropHandle.top.point(in: selection))
+            angle = 0
+        } else {
+            return nil
+        }
+        // Inside when there is no room above, for example with everything selected.
+        let fits = bounds.insetBy(dx: 8, dy: 8)
+            .contains(CGPoint(x: top.x + sin(angle) * Self.knobDistance, y: top.y - cos(angle) * Self.knobDistance))
+        let distance = fits ? Self.knobDistance : -Self.knobDistance
+        return CGPoint(x: top.x + sin(angle) * distance, y: top.y - cos(angle) * distance)
+    }
+
     // MARK: Mouse
 
     override func mouseDown(with event: NSEvent) {
         commitText()
         window?.makeFirstResponder(self)
+        frozen = viewport
         // The comparison bar goes before the tools: it lies over everything.
         if compareGrip?.contains(convert(event.locationInWindow, from: nil)) == true { return drag = .compare }
         let point = imagePoint(event), zoom = zoom
@@ -237,13 +439,15 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
 
         switch model.tool {
+        case .area:
+            areaMouseDown(event, at: point)
         case .crop:
             guard let rect = model.pendingCrop else { return }
             let handle = CropHandle.allCases.first { $0 != .move && near($0.point(in: rect), 10) }
                 ?? (rect.contains(point) ? .move : nil)
             if let handle { drag = .crop(handle, from: rect, at: point) }
         case .select:
-            if let selected = model.shape(model.selectedID), selected.text == nil {
+            if let selected = model.shape(model.selectedID), selected.hasEndpoints {
                 if near(selected.start, 8) { return drag = .endpoint(selected.id, isStart: true, started: false) }
                 if near(selected.end, 8) { return drag = .endpoint(selected.id, isStart: false, started: false) }
             }
@@ -254,28 +458,95 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             if event.clickCount == 2, hit.text != nil {
                 beginText(at: hit.start, editing: hit)
             } else {
-                drag = .move(hit.id, last: point, started: false)
+                drag = .move(hit.id, from: model.document, at: point, started: false)
             }
         case .text:
             beginText(at: point, editing: nil)
-        case .line, .arrow, .rectangle, .oval:
+        case .badge, .stamp:
+            model.checkpoint()
+            let shape = model.newShape(
+                model.tool == .badge ? .badge(model.nextBadge) : .stamp(model.options.stamp), at: point)
+            model.shapes.append(shape)
+            model.select(shape.id)
+            // The same press can still drag it into place.
+            drag = .move(shape.id, from: model.document, at: point, started: true)
+        case .line, .arrow, .rectangle, .oval, .highlighter, .redact, .spotlight, .eraser:
+            let brush = model.options.redactBrush
             let kind: Annotation.Kind = switch model.tool {
             case .line: .line
             case .arrow: .arrow
             case .rectangle: .rectangle
+            case .highlighter: .highlighter
+            case .redact: .redact(model.options.redaction, brush: brush)
+            case .spotlight: .spotlight(ellipse: model.options.ellipse)
+            case .eraser: .eraser
             default: .oval
             }
             model.checkpoint()
-            let shape = Annotation(
-                kind: kind, start: point, end: point, color: model.color, lineWidth: model.lineWidth,
-                fontSize: model.fontSize)
+            var shape = model.newShape(kind, at: point)
+            if !shape.hasEndpoints { shape.points = [point] }
             model.shapes.append(shape)
-            model.select(shape.id)
-            drag = .create(shape.id)
+            // The eraser leaves no object which could be selected.
+            model.select(kind == .eraser ? nil : shape.id)
+            drag = shape.hasEndpoints ? .create(shape.id) : .stroke(shape.id)
         }
     }
 
+    /// A press with the area tool: on a handle, inside, or beside the selection.
+    private func areaMouseDown(_ event: NSEvent, at point: CGPoint) {
+        let place = convert(event.locationInWindow, from: nil)
+        let control = event.modifierFlags.contains(.control), option = event.modifierFlags.contains(.option)
+        let layer = model.layer, selection = model.selection
+        func center(_ handle: CropHandle) -> CGPoint? {
+            (layer?.point(of: handle) ?? selection.map { handle.point(in: $0) }).map { toView($0) }
+        }
+        let handle = CropHandle.allCases.first {
+            guard $0 != .move, let center = center($0) else { return false }
+            return hypot(center.x - place.x, center.y - place.y) <= 10
+        }
+        let onKnob = rotationKnob.map { hypot($0.x - place.x, $0.y - place.y) <= 10 } ?? false
+        let inside = layer?.contains(point) ?? selection?.contains(point) ?? false
+
+        guard onKnob || handle != nil || inside else {
+            // A pasted image waits for ↩ or ⎋, a click beside it must not decide that.
+            if layer?.isNew == true { return }
+            model.placeLayer()
+            model.selection = nil
+            return drag = .marquee(at: clampedToCanvas(point))
+        }
+        let mode: LayerDrag
+        if onKnob {
+            mode = .rotate
+        } else if let handle {
+            mode = option ? .rotate : control ? .clip(handle) : .resize(handle)
+        } else {
+            mode = control ? .clip(.move) : .move
+        }
+        if let layer {
+            drag = .layer(mode, from: layer, at: point)
+        } else if case .clip(let handle) = mode, let selection {
+            drag = .border(handle, from: selection, at: point)
+        } else {
+            drag = .lift(mode, copy: option && handle == nil && !onKnob, at: point)
+        }
+    }
+
+    private func clampedToCanvas(_ point: CGPoint) -> CGPoint {
+        let canvas = model.document.canvas
+        return CGPoint(
+            x: min(max(point.x, canvas.minX), canvas.maxX), y: min(max(point.y, canvas.minY), canvas.maxY))
+    }
+
     override func mouseDragged(with event: NSEvent) {
+        lastDragEvent = event
+        continueDrag(event)
+        updateAutoscroll()
+    }
+
+    /// Also called by the autoscroll: the mouse rests, but the image moves under it.
+    private func continueDrag(_ event: NSEvent) {
+        let snaps = !event.modifierFlags.contains(.command)
+        guides = SnapMath.Result()
         let point = imagePoint(event), shift = event.modifierFlags.contains(.shift)
         switch drag {
         case .none:
@@ -296,10 +567,47 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                     $0.end = Self.constrain(point, from: $0.start, kind: $0.kind, shift)
                 }
             }
-        case .move(let id, let last, let started):
+        case .stroke(let id):
+            model.update(id) {
+                // Shift: a straight line from the first point, as with a ruler.
+                if shift, let first = $0.points.first {
+                    $0.points = [first, Self.constrain(point, from: first, kind: .line, true)]
+                } else if let last = $0.points.last, hypot(point.x - last.x, point.y - last.y) >= 1 {
+                    $0.points.append(point)
+                }
+            }
+        case .move(let id, let from, let start, let started):
             if !started { model.checkpoint() }
-            drag = .move(id, last: point, started: true)
-            model.update(id) { $0.move(by: CGSize(width: point.x - last.x, height: point.y - last.y)) }
+            drag = .move(id, from: from, at: start, started: true)
+            guard let index = from.shapes.firstIndex(where: { $0.id == id }) else { return }
+            var next = from
+            next.shapes[index].move(by: moved(from: start, to: point, oneAxis: shift))
+            if snaps {
+                let others = from.shapes.filter { $0.id != id && $0.points.isEmpty }.map(\.bounds)
+                guides = SnapMath.snap(
+                    next.shapes[index].bounds, to: [from.canvas] + others, tolerance: 6 / zoom)
+                next.shapes[index].move(by: guides.delta)
+            }
+            if next.shapes[index].growsCanvas { next.expand(toInclude: next.shapes[index].bounds) }
+            model.document = next
+        case .marquee(let start):
+            let end = clampedToCanvas(Self.constrain(point, from: start, kind: .rectangle, shift))
+            let rect = CGRect(
+                x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x),
+                height: abs(end.y - start.y)).integral.intersection(model.document.canvas)
+            model.selection = rect.width >= 2 && rect.height >= 2 ? rect : nil
+        case .border(let handle, let from, let start):
+            model.selection = CropMath.drag(
+                from, handle: handle, by: moved(from: start, to: point, oneAxis: shift && handle == .move),
+                in: model.document.canvas, ratio: shift ? from.width / from.height : nil).integral
+        case .lift(let mode, let copy, let start):
+            guard hypot(point.x - start.x, point.y - start.y) >= 2 / zoom else { return }
+            model.liftSelection(copy: copy)
+            guard let layer = model.layer else { return drag = .none }
+            drag = .layer(mode, from: layer, at: start)
+            continueDrag(event)
+        case .layer(let mode, let from, let start):
+            dragLayer(mode, from: from, start: start, point: point, shift: shift, snaps: snaps)
         case .crop(let handle, let from, let start):
             // The ratio of the frame is kept, Shift lets every side go its own way.
             model.pendingCrop = CropMath.drag(
@@ -308,14 +616,133 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
+    private func moved(from start: CGPoint, to point: CGPoint, oneAxis: Bool) -> CGSize {
+        var delta = CGSize(width: point.x - start.x, height: point.y - start.y)
+        if oneAxis {
+            if abs(delta.width) >= abs(delta.height) { delta.height = 0 } else { delta.width = 0 }
+        }
+        return delta
+    }
+
+    private func dragLayer(
+        _ mode: LayerDrag, from: FloatingLayer, start: CGPoint, point: CGPoint, shift: Bool, snaps: Bool
+    ) {
+        var layer = from
+        let targets = [model.document.canvas] + model.shapes.filter { $0.points.isEmpty }.map(\.bounds)
+        switch mode {
+        case .move:
+            let delta = moved(from: start, to: point, oneAxis: shift)
+            layer.center.x += delta.width
+            layer.center.y += delta.height
+            if snaps {
+                guides = SnapMath.snap(layer.bounds, to: targets, tolerance: 6 / zoom)
+                layer.center.x += guides.delta.width
+                layer.center.y += guides.delta.height
+            }
+        case .resize(let handle):
+            var delta = moved(from: start, to: point, oneAxis: false)
+            if snaps && !shift && from.angle == 0 {
+                let corner = from.point(of: handle)
+                let target = CGRect(
+                    x: corner.x + delta.width, y: corner.y + delta.height, width: 0, height: 0)
+                guides = SnapMath.snap(target, to: targets, tolerance: 6 / zoom)
+                if !handle.movesX { guides.x = nil }
+                if !handle.movesY { guides.y = nil }
+                delta.width += guides.delta.width
+                delta.height += guides.delta.height
+            }
+            layer.resize(handle, by: delta, keepRatio: shift)
+        case .clip(let handle):
+            layer.clip(
+                handle, by: moved(from: start, to: point, oneAxis: shift && handle == .move), keepRatio: shift)
+        case .rotate:
+            let before = atan2(start.y - from.center.y, start.x - from.center.x)
+            let now = atan2(point.y - from.center.y, point.x - from.center.x)
+            var angle = from.angle + now - before
+            let step: CGFloat = shift ? .pi / 12 : .pi / 2
+            let nearest = (angle / step).rounded() * step
+            // Without Shift only the right angles pull, and only from close by.
+            if shift || (snaps && abs(angle - nearest) < .pi / 90) { angle = nearest }
+            // A full turn is no turn: only an angle of exactly 0 keeps the pixels sharp.
+            angle = angle.remainder(dividingBy: 2 * .pi)
+            layer.angle = abs(angle) < 1e-6 ? 0 : angle
+        }
+        model.setLayer(layer)
+    }
+
+    // MARK: Autoscroll
+
+    /// How far the view has to scroll per tick for a mouse at its edge, in points.
+    private func autoscrollStep(_ event: NSEvent) -> CGSize {
+        let growing: Bool
+        switch drag {
+        case .none, .compare, .layer(.rotate, _, _), .lift: return .zero
+        case .layer(.move, _, _), .layer(.resize, _, _): growing = true
+        case .move(let id, _, _, _): growing = model.shape(id)?.growsCanvas ?? false
+        default: growing = false
+        }
+        let mouse = convert(event.locationInWindow, from: nil), frame = displayRect, edge: CGFloat = 28
+        // What makes the image larger may scroll on for ever, everything else only as far as
+        // there is more of the image to see.
+        func step(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat, _ first: CGFloat, _ last: CGFloat) -> CGFloat {
+            if value < low + edge && (growing || first < low) { return -min(20, (low + edge - value) / 3) }
+            if value > high - edge && (growing || last > high) { return min(20, (value - high + edge) / 3) }
+            return 0
+        }
+        return CGSize(
+            width: step(mouse.x, bounds.minX, bounds.maxX, frame.minX, frame.maxX),
+            height: step(mouse.y, bounds.minY, bounds.maxY, frame.minY, frame.maxY))
+    }
+
+    private func updateAutoscroll() {
+        guard let event = lastDragEvent, autoscrollStep(event) != .zero else { return stopAutoscroll() }
+        guard autoscroll == nil else { return }
+        let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.autoscrollTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        autoscroll = timer
+    }
+
+    private func autoscrollTick() {
+        guard let event = lastDragEvent, var next = frozen else { return stopAutoscroll() }
+        let step = autoscrollStep(event)
+        guard step != .zero else { return stopAutoscroll() }
+        next.center.x += step.width / next.zoom
+        next.center.y += step.height / next.zoom
+        frozen = next
+        continueDrag(event)
+        needsDisplay = true
+    }
+
+    private func stopAutoscroll() {
+        autoscroll?.invalidate()
+        autoscroll = nil
+    }
+
     override func mouseUp(with event: NSEvent) {
+        stopAutoscroll()
+        lastDragEvent = nil
         // A click without a drag leaves nothing behind.
         if case .create(let id) = drag, let shape = model.shape(id),
            hypot(shape.end.x - shape.start.x, shape.end.y - shape.start.y) < 3 / zoom {
             model.undo()
         }
+        if case .stroke(let id) = drag {
+            if model.shape(id)?.kind == .eraser {
+                model.document.rasterize([id])
+            } else if case .highlighter = model.shape(id)?.kind, model.shape(id)?.points.count == 1 {
+                model.undo()
+            }
+        }
         if case .compare = drag { model.onCompareChanged?(model.compare) }
         drag = .none
+        guides = SnapMath.Result()
+        // A zoomed view stays where the drag has scrolled it, a fitted one shows all of the image again.
+        if let frozen, manual != nil { setViewport(frozen) }
+        frozen = nil
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
     }
 
     /// Shift: lines snap to every 45 degrees, rectangles and ovals get equal sides.
@@ -393,22 +820,111 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
     }
 
+    // MARK: Paste and select all
+
+    /// ⌘V: the image of the clipboard, as a layer over the part of the image which is in sight.
+    /// An image pasted from the history "as text" or "as a file path" is understood too.
+    @objc func paste(_ sender: Any?) {
+        guard !loadingPaste else { return }
+        guard let raw = TypeDetector.read(.general) else { return pasteFailed() }
+        loadingPaste = true
+        // Decoding a large image takes a moment.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var content = TypeDetector.resolve(raw)
+            if let path = content?.text?.trimmingCharacters(in: .whitespacesAndNewlines), path.hasPrefix("/"),
+               !path.contains("\n") {
+                content = TypeDetector.resolve(.files([URL(fileURLWithPath: path)]))
+            }
+            let data = content.flatMap { $0.isText ? nil : $0.data }
+            let image = Unchecked(value: data.flatMap(ImageCodec.decode))
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loadingPaste = false
+                guard let image = image.value else { return self.pasteFailed() }
+                let seen = self.displayRect.intersection(self.bounds)
+                self.model.paste(image, at: self.toImage(CGPoint(x: seen.midX, y: seen.midY)))
+                self.window?.makeFirstResponder(self)
+            }
+        }
+    }
+
+    private func pasteFailed() {
+        NSSound.beep()
+        model.error = "There is no image in the clipboard."
+    }
+
+    override func selectAll(_ sender: Any?) { model.selectAll() }
+
     // MARK: Keys
 
+    /// Steps back one thing at a time: the crop frame, then the selection, then the window
+    /// (which asks first when there are changes).
+    func escape() {
+        if model.tool == .crop { model.tool = .select }
+        else if model.layer != nil { model.cancelLayer() }
+        else if model.selection != nil { model.selection = nil }
+        else if model.selectedID != nil { model.select(nil) }
+        else { window?.performClose(nil) }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+        guard modifiers == .command, frozen == nil else { return super.performKeyEquivalent(with: event) }
+        let middle = CGPoint(x: bounds.midX, y: bounds.midY)
+        switch event.charactersIgnoringModifiers {
+        case "+", "=": zoom(by: 1.25, around: middle)
+        case "-": zoom(by: 0.8, around: middle)
+        case "0": zoomToFit()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+
+    /// Arrow keys: 1 pixel, with Shift 10.
+    private func nudge(_ x: CGFloat, _ y: CGFloat, _ event: NSEvent) {
+        let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+        let delta = CGSize(width: x * step, height: y * step)
+        model.liftSelection()
+        if var layer = model.layer {
+            layer.center.x += delta.width
+            layer.center.y += delta.height
+            model.setLayer(layer)
+        } else if let id = model.selectedID, let shape = model.shape(id) {
+            if !event.isARepeat { model.checkpoint() }
+            var next = model.document
+            guard let index = next.shapes.firstIndex(where: { $0.id == id }) else { return }
+            next.shapes[index].move(by: delta)
+            if shape.growsCanvas { next.expand(toInclude: next.shapes[index].bounds) }
+            model.document = next
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
+        // The mouse holds something: a key which changes it now would be lost with the next move.
+        guard frozen == nil else { return }
         switch Int(event.keyCode) {
         case kVK_Delete, kVK_ForwardDelete:
             model.deleteSelected()
         case kVK_Return where model.tool == .crop, kVK_ANSI_KeypadEnter where model.tool == .crop:
             model.applyCrop()
+        case kVK_Return where model.layer != nil, kVK_ANSI_KeypadEnter where model.layer != nil:
+            model.placeLayer()
         case kVK_Escape:
-            // Steps back one thing at a time: the crop frame, then the selection, then the window
-            // (which asks first when there are changes).
-            if model.tool == .crop { model.tool = .select }
-            else if model.selectedID != nil { model.select(nil) }
-            else { window?.performClose(nil) }
+            escape()
+        case kVK_LeftArrow: nudge(-1, 0, event)
+        case kVK_RightArrow: nudge(1, 0, event)
+        case kVK_UpArrow: nudge(0, -1, event)
+        case kVK_DownArrow: nudge(0, 1, event)
         default:
-            super.keyDown(with: event)
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            if modifiers == .control, key == "a" {
+                model.selectAll()
+            } else if modifiers.isEmpty, let tool = EditorTool.allCases.first(where: { $0.key == key }) {
+                model.tool = tool
+            } else {
+                super.keyDown(with: event)
+            }
         }
     }
 }

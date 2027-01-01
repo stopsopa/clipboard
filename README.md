@@ -60,12 +60,32 @@ Image rows show the format, the resolution and the file size.
 A row has three sections, shown when the mouse is over it: the left third pastes, the middle previews, the right
 third edits an image.
 
-**Editor.** A click on the right third of an image (or E) opens it in a window with tools: line, arrow, rectangle, oval, text, crop, colour,
-thickness, undo. Crop keeps the ratio, Shift frees it; Shift also makes lines straight and rectangles square.
+**Editor.** A click on the right third of an image (or E) opens it in a window with tools: line, arrow, rectangle, oval, text,
+highlighter, pixelate / blur (rectangle or brush), numbered badges, stamps, spotlight, eraser, crop, colour, thickness,
+undo, flip and rotate. Crop keeps the ratio, Shift frees it; Shift also makes lines straight and rectangles square.
 Below the image: format (AVIF, JPEG, PNG, WebP), quality and size, with the resulting dimensions and file size shown
 while you drag. A vertical bar over the image compares both: left of it the image as edited, right of it the
 encoded result; drag it, its place is remembered for the next image, like the size and place of the editor window. Nothing is stored until **Save as Version** (⌘S): the result is added under the original as a
 version, the original stays untouched. Versions are listed with → and hidden with ←.
+
+**Joining images.** ⌘V in the editor puts another image over the one which is edited; the history can be opened over
+the editor and pasted from as into any other app. Move the image anywhere: over an edge the canvas grows with it, and at
+the edge of the window the view scrolls along. ↩ places it, ⎋ drops it, then the next one can be pasted.
+
+**Selected area.** The area tool (M, or ⌘A for everything) works the same way on a part of the image, and has a slider
+for blur. The line under the image shows what the modifiers do at the moment, its button lists all shortcuts:
+
+| mouse | pasted image | selected area |
+| --- | --- | --- |
+| drag inside | move | move the pixels, ⌥ a copy of them |
+| drag a handle | resize | resize the pixels |
+| ⇧ | keep the ratio, one direction | the same |
+| ⌃ | clip | change or move only the border |
+| ⌥ on a handle, or the round knob | rotate, ⇧ in steps of 15° | the same |
+| ⌘ | no snapping to edges and middles | the same |
+
+⌫ deletes the selected shape or erases the area. ⎋ first drops the selection, then closes the window, and asks when
+there are changes. Zoom with a pinch, ⌘ scroll or ⌘+ ⌘−, ⌘0 fits the image into the window.
 
 **Pasting an image.** ↩ or a double click on an image shows a small menu, ↩ again takes the first choice:
 

@@ -13,6 +13,19 @@ public struct RGBA: Equatable, Codable, Sendable {
 
     public static let red = RGBA(red: 1, green: 0.23, blue: 0.19)
 
+    /// Colours of highlighter pens, the classic ones first.
+    public static let highlighters: [(name: String, color: RGBA)] = [
+        ("Yellow", RGBA(red: 1, green: 0.92, blue: 0)),
+        ("Pink", RGBA(red: 1, green: 0.2, blue: 0.65)),
+        ("Green", RGBA(red: 0.2, green: 0.95, blue: 0.25)),
+        ("Blue", RGBA(red: 0.1, green: 0.75, blue: 1)),
+        ("Orange", RGBA(red: 1, green: 0.55, blue: 0)),
+        ("Purple", RGBA(red: 0.65, green: 0.35, blue: 1)),
+    ]
+
+    /// Dark enough for white letters on it.
+    var isDark: Bool { 0.299 * red + 0.587 * green + 0.114 * blue < 0.65 }
+
     public var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
 }
 
@@ -22,6 +35,35 @@ public struct Annotation: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case line, arrow, rectangle, oval
         case text(String)
+        /// A translucent stroke along `points`.
+        case highlighter
+        /// Hides what is under it: a box, or with `brush` a stroke along `points`.
+        case redact(Redaction, brush: Bool)
+        /// A numbered circle around `start`.
+        case badge(Int)
+        /// A mark in a circle around `start`.
+        case stamp(Stamp)
+        /// Dims and blurs everything around its box (or the ellipse in it).
+        case spotlight(ellipse: Bool)
+        /// Makes transparent: a stroke along `points`, or its box when there are none. Lives only
+        /// while it is drawn, then it is painted into the picture.
+        case eraser
+    }
+
+    public enum Redaction: Equatable, Sendable {
+        case pixelate, blur
+    }
+
+    public enum Stamp: CaseIterable, Equatable, Sendable {
+        case check, cross, exclamation
+
+        var color: RGBA {
+            switch self {
+            case .check: RGBA(red: 0.16, green: 0.65, blue: 0.27)
+            case .cross: RGBA(red: 0.86, green: 0.15, blue: 0.15)
+            case .exclamation: RGBA(red: 0.95, green: 0.55, blue: 0.05)
+            }
+        }
     }
 
     public var id = UUID()
@@ -32,6 +74,16 @@ public struct Annotation: Identifiable, Equatable, Sendable {
     public var color: RGBA
     public var lineWidth: CGFloat
     public var fontSize: CGFloat
+    /// The way of the mouse, for the kinds which are strokes.
+    public var points: [CGPoint] = []
+    /// Strength of an effect in pixels: the side of a block, or the radius of the blur.
+    public var amount: CGFloat = 0
+    /// Spotlight: 0 = full effect right at the border, 1 = it grows up to the edge of the image.
+    public var gradient: CGFloat = 0
+    /// Spotlight: how dark it gets around, from 0 to 1.
+    public var dim: CGFloat = 0
+    /// Spotlight: a line around the area.
+    public var border = false
 
     public init(
         kind: Kind, start: CGPoint, end: CGPoint, color: RGBA = .red, lineWidth: CGFloat = 4,
@@ -64,7 +116,49 @@ public struct Annotation: Identifiable, Equatable, Sendable {
     /// The area the shape covers, including the thickness of its line.
     public var bounds: CGRect {
         if let attributedText { return CGRect(origin: start, size: attributedText.size()) }
-        return frame.insetBy(dx: -lineWidth / 2, dy: -lineWidth / 2)
+        switch kind {
+        case .badge, .stamp:
+            let side = fontSize * 1.5
+            return CGRect(x: start.x - side / 2, y: start.y - side / 2, width: side, height: side)
+        case .redact(_, brush: false), .spotlight:
+            return frame
+        case .arrow:
+            return frame.insetBy(dx: -headLength / 2, dy: -headLength / 2)
+        default:
+            guard let first = points.first else { return frame.insetBy(dx: -lineWidth / 2, dy: -lineWidth / 2) }
+            var low = first, high = first
+            for point in points {
+                low = CGPoint(x: min(low.x, point.x), y: min(low.y, point.y))
+                high = CGPoint(x: max(high.x, point.x), y: max(high.y, point.y))
+            }
+            return CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+                .insetBy(dx: -lineWidth / 2, dy: -lineWidth / 2)
+        }
+    }
+
+    /// The area whose pixels the shape changes.
+    func reach(in canvas: CGRect) -> CGRect {
+        if case .spotlight = kind { return canvas }
+        return bounds
+    }
+
+    var headLength: CGFloat { max(lineWidth * 4, 10) }
+
+    /// Shapes made of two points, which can be dragged one by one.
+    public var hasEndpoints: Bool {
+        switch kind {
+        case .line, .arrow, .rectangle, .oval, .redact(_, brush: false), .spotlight: true
+        default: false
+        }
+    }
+
+    /// Shapes which would make the canvas larger when they are moved over its edge. An effect
+    /// has nothing to show there.
+    public var growsCanvas: Bool {
+        switch kind {
+        case .redact, .spotlight, .eraser: false
+        default: true
+        }
     }
 
     /// The box between `start` and `end`.
@@ -77,8 +171,16 @@ public struct Annotation: Identifiable, Equatable, Sendable {
     public func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         switch kind {
         case .line, .arrow:
-            return distanceToSegment(point) <= lineWidth / 2 + tolerance
-        case .rectangle, .oval, .text:
+            return Self.distance(point, from: start, to: end) <= lineWidth / 2 + tolerance
+        case .highlighter, .redact(_, brush: true), .eraser:
+            return zip(points, points.dropFirst().isEmpty ? points[...] : points.dropFirst()).contains {
+                Self.distance(point, from: $0, to: $1) <= lineWidth / 2 + tolerance
+            }
+        case .spotlight:
+            // Only its border: inside are the things it points at, and they can be picked too.
+            return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
+                && !frame.insetBy(dx: tolerance, dy: tolerance).contains(point)
+        case .rectangle, .oval, .text, .badge, .stamp, .redact(_, brush: false):
             return bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
         }
     }
@@ -88,9 +190,13 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         start.y += delta.height
         end.x += delta.width
         end.y += delta.height
+        for index in points.indices {
+            points[index].x += delta.width
+            points[index].y += delta.height
+        }
     }
 
-    private func distanceToSegment(_ point: CGPoint) -> CGFloat {
+    private static func distance(_ point: CGPoint, from start: CGPoint, to end: CGPoint) -> CGFloat {
         let dx = end.x - start.x, dy = end.y - start.y
         let lengthSquared = dx * dx + dy * dy
         let position = lengthSquared == 0
@@ -100,64 +206,147 @@ public struct Annotation: Identifiable, Equatable, Sendable {
 }
 
 public enum ShapeRenderer {
-    /// Draws into the current graphics context, which must be flipped (origin top left) and
-    /// scaled so that one unit is one pixel of the image. Used by the editor and by `flatten`.
-    public static func draw(_ shapes: [Annotation]) {
+    /// Draws the picture with its shapes into the current graphics context, which must be flipped
+    /// (origin top left) and scaled so that one unit is one pixel of the image. Used by the editor
+    /// and for the saved file.
+    public static func draw(_ document: ImageDocument, cache: EffectCache) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        for shape in shapes {
+        // Effects replace pixels and the eraser removes them. In a layer of its own this can only
+        // touch the picture, not what the window shows behind it.
+        let needsLayer = document.shapes.contains { !$0.growsCanvas }
+        context.saveGState()
+        context.clip(to: document.canvas)
+        if needsLayer { context.beginTransparencyLayer(auxiliaryInfo: nil) }
+        draw(document.image, in: document.frame, context)
+        for index in document.shapes.indices {
             context.saveGState()
-            context.setStrokeColor(shape.color.cgColor)
-            context.setFillColor(shape.color.cgColor)
-            context.setLineWidth(shape.lineWidth)
-            context.setLineCap(.round)
-            context.setLineJoin(.round)
-            switch shape.kind {
-            case .line:
-                context.strokeLineSegments(between: [shape.start, shape.end])
-            case .arrow:
-                drawArrow(shape, context)
-            case .rectangle:
-                context.stroke(shape.frame)
-            case .oval:
-                context.strokeEllipse(in: shape.frame)
-            case .text:
-                shape.attributedText?.draw(at: shape.start)
-            }
+            draw(document.shapes[index], context) { cache.patch(at: index, of: document) }
             context.restoreGState()
         }
+        if needsLayer { context.endTransparencyLayer() }
+        context.restoreGState()
+    }
+
+    /// The context is flipped, so an image has to be turned to stand upright.
+    public static func draw(_ image: CGImage, in rect: CGRect, _ context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        context.restoreGState()
+    }
+
+    private static func draw(
+        _ shape: Annotation, _ context: CGContext, patch: () -> (image: CGImage, area: CGRect)?
+    ) {
+        context.setStrokeColor(shape.color.cgColor)
+        context.setFillColor(shape.color.cgColor)
+        context.setLineWidth(shape.lineWidth)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        switch shape.kind {
+        case .line:
+            context.strokeLineSegments(between: [shape.start, shape.end])
+        case .arrow:
+            drawArrow(shape, context)
+        case .rectangle:
+            context.stroke(shape.frame)
+        case .oval:
+            context.strokeEllipse(in: shape.frame)
+        case .text:
+            shape.attributedText?.draw(at: shape.start)
+        case .highlighter:
+            // One path, so the stroke doesn't get darker where it crosses itself.
+            context.setAlpha(0.35)
+            context.setLineCap(.butt)
+            addStroke(shape.points, context)
+            context.strokePath()
+        case .redact(_, let brush):
+            guard let patch = patch() else { return }
+            if brush {
+                addStroke(shape.points, context)
+                context.replacePathWithStrokedPath()
+                context.clip()
+            } else {
+                context.clip(to: shape.frame)
+            }
+            // Replaces the pixels. Painted over them, a half transparent result would let the
+            // hidden ones shine through.
+            context.setBlendMode(.copy)
+            draw(patch.image, in: patch.area, context)
+        case .badge(let number):
+            context.fillEllipse(in: shape.bounds)
+            let text = NSAttributedString(string: "\(number)", attributes: [
+                // Three digits still fit into the circle.
+                .font: NSFont.systemFont(ofSize: shape.fontSize * (number > 99 ? 0.65 : 0.9), weight: .bold),
+                .foregroundColor: shape.color.isDark ? NSColor.white : .black,
+            ])
+            let size = text.size()
+            text.draw(at: CGPoint(x: shape.start.x - size.width / 2, y: shape.start.y - size.height / 2))
+        case .stamp(let stamp):
+            drawStamp(stamp, in: shape.bounds, context)
+        case .spotlight(let ellipse):
+            guard let patch = patch() else { return }
+            context.saveGState()
+            context.addRect(patch.area)
+            if ellipse { context.addEllipse(in: shape.frame) } else { context.addRect(shape.frame) }
+            context.clip(using: .evenOdd)
+            context.setBlendMode(.copy)
+            draw(patch.image, in: patch.area, context)
+            context.restoreGState()
+            guard shape.border else { return }
+            if ellipse { context.strokeEllipse(in: shape.frame) } else { context.stroke(shape.frame) }
+        case .eraser:
+            context.setBlendMode(.clear)
+            if shape.points.isEmpty {
+                context.fill(shape.frame)
+            } else {
+                addStroke(shape.points, context)
+                context.strokePath()
+            }
+        }
+    }
+
+    /// A single point becomes a dot.
+    private static func addStroke(_ points: [CGPoint], _ context: CGContext) {
+        guard let first = points.first else { return }
+        context.move(to: first)
+        for point in points.count == 1 ? points[...] : points.dropFirst() { context.addLine(to: point) }
+    }
+
+    private static func drawStamp(_ stamp: Annotation.Stamp, in box: CGRect, _ context: CGContext) {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: box.minX + x * box.width, y: box.minY + y * box.height)
+        }
+        context.setFillColor(stamp.color.cgColor)
+        context.fillEllipse(in: box)
+        context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+        context.setLineWidth(box.width * 0.12)
+        switch stamp {
+        case .check: context.addLines(between: [at(0.28, 0.53), at(0.44, 0.69), at(0.73, 0.35)])
+        case .cross:
+            context.addLines(between: [at(0.33, 0.33), at(0.67, 0.67)])
+            context.addLines(between: [at(0.67, 0.33), at(0.33, 0.67)])
+        case .exclamation:
+            context.addLines(between: [at(0.5, 0.25), at(0.5, 0.55)])
+            context.addLines(between: [at(0.5, 0.75), at(0.5, 0.75)])
+        }
+        context.strokePath()
     }
 
     /// The image with the shapes painted into it, cut to `crop` (pixels, origin top left).
     public static func flatten(_ image: CGImage, shapes: [Annotation], crop: CGRect?) -> CGImage? {
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let area = (crop ?? full).integral.intersection(full)
-        guard area.width >= 1, area.height >= 1,
-              let context = ImageCodec.context(width: Int(area.width), height: Int(area.height))
-        else { return nil }
-
-        // From here the origin is the top left corner of the original image.
-        context.translateBy(x: 0, y: area.height)
-        context.scaleBy(x: 1, y: -1)
-        context.translateBy(x: -area.minX, y: -area.minY)
-
-        context.saveGState()
-        context.translateBy(x: 0, y: full.height)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: full)
-        context.restoreGState()
-
-        let previous = NSGraphicsContext.current
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        draw(shapes)
-        NSGraphicsContext.current = previous
-        return context.makeImage()
+        return ImageDocument(
+            image: image, canvas: (crop ?? full).integral.intersection(full), shapes: shapes).flatten()
     }
 
     private static func drawArrow(_ shape: Annotation, _ context: CGContext) {
         let dx = shape.end.x - shape.start.x, dy = shape.end.y - shape.start.y
         let length = hypot(dx, dy)
         guard length > 0 else { return }
-        let head = min(length, max(shape.lineWidth * 4, 10))
+        let head = min(length, shape.headLength)
         let ux = dx / length, uy = dy / length
         let base = CGPoint(x: shape.end.x - ux * head, y: shape.end.y - uy * head)
         context.strokeLineSegments(between: [shape.start, base])
@@ -186,6 +375,10 @@ public enum CropHandle: CaseIterable, Sendable {
         case .move: CGPoint(x: rect.midX, y: rect.midY)
         }
     }
+
+    /// Whether dragging the handle moves a vertical (x) or a horizontal (y) side.
+    public var movesX: Bool { self != .top && self != .bottom }
+    public var movesY: Bool { self != .left && self != .right }
 }
 
 public enum CropMath {

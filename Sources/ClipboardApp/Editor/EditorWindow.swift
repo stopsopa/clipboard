@@ -8,7 +8,11 @@ import SwiftUI
 /// Esc closes the editor also when the keyboard is in a slider or a button and not in the
 /// canvas, which handles Esc itself. Closing asks first when there are changes.
 private final class EscClosingWindow: NSWindow {
-    override func cancelOperation(_ sender: Any?) { performClose(nil) }
+    /// The canvas decides: with a selection Esc only drops that.
+    var onEscape: (() -> Void)?
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape { onEscape() } else { performClose(nil) }
+    }
 }
 
 @MainActor final class EditorWindowController: NSObject, NSWindowDelegate {
@@ -48,11 +52,13 @@ private final class EscClosingWindow: NSWindow {
         // Sized for the image at half its pixels (the usual retina screenshot), within the screen.
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
         let size = CGSize(
-            width: min(max(CGFloat(image.width) / 2 + 60, 820), screen.width * 0.85),
-            height: min(max(CGFloat(image.height) / 2 + 200, 560), screen.height * 0.85))
-        window = EscClosingWindow(
+            width: min(max(CGFloat(image.width) / 2 + 60, 1080), screen.width * 0.85),
+            height: min(max(CGFloat(image.height) / 2 + 270, 620), screen.height * 0.85))
+        let window = EscClosingWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        self.window = window
+        window.onEscape = { [weak canvas] in canvas?.escape() }
         window.title = "Edit Image"
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: EditorView(model: model, canvas: canvas))
@@ -70,6 +76,11 @@ private final class EscClosingWindow: NSWindow {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(canvas)
     }
+
+    // The keyboard may be in a slider or a button. The window asks its delegate then, and the
+    // commands still reach the canvas.
+    @objc func paste(_ sender: Any?) { canvas.paste(sender) }
+    @objc func selectAll(_ sender: Any?) { canvas.selectAll(sender) }
 
     private func save() {
         // Ends the editing of a text, so that it is part of the saved image.
@@ -122,16 +133,22 @@ private struct CanvasHost: NSViewRepresentable {
 struct EditorView: View {
     @ObservedObject var model: EditorModel
     let canvas: CanvasView
+    @State private var showsHelp = false
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar.padding(.horizontal, 10).padding(.vertical, 8)
             Divider()
+            // Always the same height, so the image doesn't jump when the tool changes.
+            EditorOptions(model: model).padding(.horizontal, 10).frame(height: 36)
+            Divider()
             CanvasHost(canvas: canvas)
+            Divider()
+            hints.padding(.horizontal, 10).frame(height: 26)
             Divider()
             export.padding(10)
         }
-        .frame(minWidth: 800, minHeight: 480)
+        .frame(minWidth: 1060, minHeight: 540)
     }
 
     private var toolbar: some View {
@@ -149,29 +166,52 @@ struct EditorView: View {
             // Icons instead of words: the toolbar has to fit into a narrow window.
             Image(systemName: "lineweight").help("Thickness of lines").accessibilityLabel("Thickness")
             Slider(value: $model.lineWidth, in: 1...max(40, model.full.width / 40))
-                .frame(width: 100)
+                .frame(width: 80)
                 .help("Thickness of lines")
-            Image(systemName: "textformat.size").help("Size of text").accessibilityLabel("Text size")
+            Image(systemName: "textformat.size").help("Size of text, badges and stamps")
+                .accessibilityLabel("Text size")
             Slider(value: $model.fontSize, in: 8...max(120, model.full.width / 8))
-                .frame(width: 100)
-                .help("Size of text")
+                .frame(width: 80)
+                .help("Size of text, badges and stamps")
 
             Spacer(minLength: 0)
-            if model.tool == .crop {
-                Button("Apply") { model.applyCrop() }
-                    .fixedSize()
-                    .help("↩ applies, ⎋ cancels, Shift frees the ratio")
-                Button("Cancel") { model.tool = .select }.fixedSize()
-            }
+            turnButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontally", .flipHorizontal)
+            turnButton("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertically", .flipVertical)
+            turnButton("rotate.left", "Rotate left by 90°", .counterclockwise)
+            turnButton("rotate.right", "Rotate right by 90°", .clockwise)
             Button { model.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!model.canUndo)
+                .disabled(!model.canUndo && model.layer == nil)
                 .keyboardShortcut("z", modifiers: .command)
                 .help("Undo")
             Button { model.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!model.canRedo)
+                .disabled(!model.canRedo || model.layer != nil)
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .help("Redo")
         }
+        .lineLimit(1)
+    }
+
+    private func turnButton(_ symbol: String, _ label: String, _ turn: ImageTurn) -> some View {
+        Button { model.turn(turn) } label: { Image(systemName: symbol) }
+            .help("\(label): the selected area, or the whole image")
+            .accessibilityLabel(label)
+    }
+
+    /// What the mouse and the modifiers do right now, and a button with all of it.
+    private var hints: some View {
+        HStack(spacing: 14) {
+            ForEach(EditorHelp.hints(model), id: \.keys) { hint in
+                HStack(spacing: 4) {
+                    Text(hint.keys).fontWeight(.semibold)
+                    Text(hint.action).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Button { showsHelp.toggle() } label: { Label("Shortcuts", systemImage: "questionmark.circle") }
+                .buttonStyle(.borderless)
+                .popover(isPresented: $showsHelp) { EditorHelp() }
+        }
+        .font(.caption)
         .lineLimit(1)
     }
 

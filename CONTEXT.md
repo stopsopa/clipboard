@@ -71,6 +71,8 @@ around it (Info.plist, icon, version label) and signs it.
 | `SettingsFile.swift` | text of `~/.clipboard/config.yaml`: writes it with comments, reads it back, reports errors with their line |
 | `ImageCodec.swift` | `ImageFormat` (avif, jpeg, png, webp), decode, scale, encode |
 | `Annotations.swift` | `Annotation` (a shape drawn in the editor), `ShapeRenderer` (draw, flatten into pixels), `CropMath` |
+| `ImageDocument.swift` | `ImageDocument` (picture + canvas + shapes, what the editor edits), `FloatingLayer` (a pasted image or lifted selection), `SnapMath` |
+| `ImageEffects.swift` | pixelate, blur, spotlight, and `EffectCache` which keeps their results |
 | `MarkdownRenderer.swift` | Markdown → styled text for the preview. Parsing is Foundation's `AttributedString(markdown:)`, no library; this adds fonts, indents, bullets, table columns |
 | `CpavifToken.swift` | image ⇄ `cpavif_...` text, with limits for decoding |
 | `ColorFormats.swift` | `ColorValue` (a picked colour, `#rrggbb`), `ColorFormats.all`: every notation a colour can be pasted in |
@@ -99,6 +101,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `Editor/EditorModel.swift` | state of the editor: shapes, crop, undo, export settings, background encoding |
 | `Editor/CanvasView.swift` | the drawing area: mouse → shapes, moves, crop frame, text field |
 | `Editor/EditorWindow.swift` | the editor window, its toolbar and export controls (SwiftUI), Save |
+| `Editor/EditorOptions.swift` | second row of the editor (settings of the tool, shape or area), hints and the list of shortcuts |
 | `ScreenColorPicker.swift` | the colour picker: loupe at the mouse, overlay which takes the click, ScreenCaptureKit. Not `ColorPicker`: that name is SwiftUI's, used by the editor |
 | `FloatingImage.swift` | a small resizable window with a picture at the mouse, closed with x or Esc; never takes the keyboard |
 | `FileWatcher.swift` | reports changes of one file (in-place writes and replaced files), used for the settings file |
@@ -233,10 +236,21 @@ change: the type is the `mime` column. As it is `text/*`, search and the "Text O
 
 A click on the right third of an image row, or E, calls `AppDelegate.openEditor` → `EditorWindowController`. All state is in `EditorModel`:
 
-- `shapes` (`[Annotation]`) and `crop` are in pixels of the **original** image with the origin top left, so a
-  crop never moves a shape and undo is a plain snapshot of both.
+- `document` (`ImageDocument`) holds the picture, its place (`frame`), the kept area (`canvas`) and `shapes`. All
+  coordinates are pixels of the **original** image with the origin top left. The canvas may reach beyond the
+  picture, also below zero (transparent there), so neither a crop nor a joined image moves a shape, and undo is
+  a plain snapshot of the document.
 - `CanvasView` maps view points to image pixels (`toImage`, `toView`) and draws with `ShapeRenderer.draw`, the
-  same code `ShapeRenderer.flatten` uses for the saved file.
+  same code `ImageDocument.render` uses for the saved file.
+- `selection` is only a border. Moving, resizing or rotating lifts its pixels into `layer` (`FloatingLayer`), a
+  pasted image (⌘V) starts as one. ↩ → `placeLayer` (one undo step), ⎋ → `cancelLayer`. Choosing another tool
+  places it, Save includes it.
+- Painting into the picture (`embed`, `lift`, `clear`, the eraser) first rasterizes the shapes it touches, and the
+  ones below those, so the look never changes (`ImageDocument.rasterize`). All other shapes stay objects.
+- Effects (redaction, spotlight) read the pixels under them, and replace them (`.copy`): painted over, hidden text
+  could shine through. Keep that when changing `ShapeRenderer`.
+- During a drag the viewport is `frozen`, otherwise a fitted image would shrink while the canvas grows. Autoscroll
+  moves that frozen viewport and repeats the drag with the last mouse event.
 - Crop: the frame keeps its ratio (`CropMath.drag` with `ratio`), Shift passes `nil`. ↩ applies, ⎋ cancels.
 - Every change schedules a background encode (`scheduleEncode`), its result feeds "Result: 38 KB" and the
   part of the canvas right of the comparison bar (`EditorModel.compare`, remembered in `Config.editorCompare`,
@@ -337,20 +351,21 @@ Settings (Quit is in its General tab); the version label is next to it.
 | new permission | check and link in `Permissions.swift`, row in `PermissionsTab` |
 | new icon | `stopsopa_icons` skill; svg files go to `Resources/icons`, listed in `ai.md` |
 | app icon | change the svg or `scripts/make-icon.swift`, run it, commit `Resources/AppIcon.icns` |
-| new editor tool | case in `EditorTool`, drawing in `ShapeRenderer`, mouse handling in `CanvasView.mouseDown` / `mouseDragged` |
+| new editor tool | case in `EditorTool` (symbol, key, label), `Annotation.Kind` with `bounds` and `contains`, drawing in `ShapeRenderer`, `EditorModel.style`, mouse handling in `CanvasView.mouseDown` / `continueDrag`, controls and hint in `EditorOptions.swift` |
 | new colour notation | one entry in `ColorFormats.all` (`ColorFormats.swift`); the paste menu lists whatever it returns |
 | new output format | case in `ImageFormat` and `ImageCodec.encode`; the picker lists all cases |
 | new xx command | `xx.ts`, following the `xx` skill |
 
-Logic which can live without UI goes to `ClipboardCore` with a test. The app target has no tests.
+Logic which can live without UI goes to `ClipboardCore` with a test.
 
 ## Testing
 
 - `swift test`: the store with versions and the upgrade of an old database, type detection, MIME rules, the
   script runner and the pipeline, the image codec, flattening of shapes, crop math, the `cpavif_` token, colour notations.
 - Also `swift test`, target `ClipboardAppTests`: texts of shortcuts, `Config.apply`, the sections of a row,
-  preview lines and row heights, `ResizeGrip.resize`, `PreviewPanel.area`.
-- The UI has no automated tests. It was checked by building a throwaway copy of the app whose `main.swift` fills
+  preview lines and row heights, `ResizeGrip.resize`, `PreviewPanel.area`, and the editor: `EditorTests` sends mouse
+  and key events to a `CanvasView` in a window which is never shown.
+- The rest of the UI has no automated tests. It was checked by building a throwaway copy of the app whose `main.swift` fills
   a temporary database, drives `PopupController` with synthetic key and mouse events and saves snapshots with
   `cacheDisplay`. If you do that: make the test window unable to take the keyboard (`canBecomeKey` false,
   activation policy `.prohibited`, `alphaValue = 0`), otherwise it steals the user's keystrokes; use a temporary
@@ -377,4 +392,4 @@ Logic which can live without UI goes to `ClipboardCore` with a test. The app tar
   the popup.
 - Added by `EXTENSION.md`: image editor, versions of images, format and resolution in rows, `cpavif_` text.
 - Still left out: quick-paste keys, starred items, filters by app and type, pausing, manual ordering, rich text,
-  WebP output, freehand drawing.
+  WebP output, a freehand pen.

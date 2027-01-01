@@ -24,6 +24,11 @@ public enum ImageFormat: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Changes of orientation which lose nothing.
+public enum ImageTurn: Sendable {
+    case flipHorizontal, flipVertical, clockwise, counterclockwise
+}
+
 /// Decoding, scaling and encoding of images, shared by the editor and the `cpavif_` text.
 public enum ImageCodec {
     /// ImageIO refuses AVIF at quality 1.0 (there is no lossless AVIF) and gets poor below 0.05.
@@ -56,6 +61,24 @@ public enum ImageCodec {
         if width == image.width && height == image.height { return image }
         guard let context = context(width: width, height: height) else { return nil }
         context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+
+    public static func turned(_ image: CGImage, _ turn: ImageTurn) -> CGImage? {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        let swaps = turn == .clockwise || turn == .counterclockwise
+        guard let context = context(
+            width: swaps ? image.height : image.width, height: swaps ? image.width : image.height) else { return nil }
+        // Written as matrices: a rotation by an angle has rounding errors, which soften the pixels.
+        let matrix = switch turn {
+        case .flipHorizontal: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: width, ty: 0)
+        case .flipVertical: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: height)
+        case .clockwise: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: width)
+        case .counterclockwise: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: height, ty: 0)
+        }
+        context.concatenate(matrix)
+        context.interpolationQuality = .none
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()
     }

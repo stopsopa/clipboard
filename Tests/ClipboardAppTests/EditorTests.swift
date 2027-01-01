@@ -1,0 +1,191 @@
+import AppKit
+import ClipboardCore
+import Testing
+@testable import ClipboardApp
+
+/*
+ The editor driven like by a user: mouse and key events go to a canvas in a window which is never
+ shown, and the document is checked afterwards. An image of 400 x 300 is fitted into the view
+ at its real size, so one point of the mouse is one pixel.
+ */
+@MainActor @Suite struct EditorTests {
+    let model: EditorModel
+    let canvas: CanvasView
+    let window: NSWindow
+
+    init() {
+        model = EditorModel(image: Self.image(400, 300), originalBytes: 1)
+        canvas = CanvasView(model: model)
+        // 24 points of margin around the image.
+        window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 448, height: 348), styleMask: .borderless, backing: .buffered,
+            defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = canvas
+    }
+
+    static func image(_ width: Int, _ height: Int) -> CGImage {
+        let context = ImageCodec.context(width: width, height: height)!
+        context.setFillColor(CGColor(red: 1, green: 0.5, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: x + 24, y: 348 - (y + 24)), modifierFlags: flags, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    /// Places in the image, as it lies when the drag begins. Command: no snapping, so that
+    /// the numbers of the tests are the numbers of the result.
+    private func drag(_ from: (CGFloat, CGFloat), _ to: (CGFloat, CGFloat), _ flags: NSEvent.ModifierFlags = .command) {
+        canvas.mouseDown(with: mouse(.leftMouseDown, from.0, from.1, flags))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, (from.0 + to.0) / 2, (from.1 + to.1) / 2, flags))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, to.0, to.1, flags))
+        canvas.mouseUp(with: mouse(.leftMouseUp, to.0, to.1, flags))
+    }
+
+    private func key(_ code: UInt16, _ characters: String = "", _ flags: NSEvent.ModifierFlags = []) {
+        canvas.keyDown(with: NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+            keyCode: code)!)
+    }
+
+    private let enter: UInt16 = 36, escape: UInt16 = 53, delete: UInt16 = 51
+
+    @Test func pastedImageEnlargesTheCanvas() {
+        model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 100, height: 100))
+        drag((200, 150), (380, 150))
+        #expect(model.visible == CGRect(x: 0, y: 0, width: 430, height: 300))
+        #expect(model.document.canvas.width == 400)
+        key(enter)
+        #expect(model.layer == nil && model.document.canvas.width == 430)
+        model.undo()
+        #expect(model.document.canvas.width == 400 && !model.hasChanges)
+        model.redo()
+        #expect(model.document.canvas.width == 430)
+    }
+
+    @Test func modifiersOnAPastedImage() {
+        func paste() {
+            model.cancelLayer()
+            model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        }
+        paste()
+        drag((250, 200), (270, 230))
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 120, height: 130))
+        paste()
+        drag((250, 200), (270, 200), .shift)
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 120, height: 120))
+        paste()
+        drag((250, 200), (230, 190), .control)
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 80, height: 90))
+        #expect(model.layer?.clip == CGRect(x: 0, y: 0, width: 80, height: 90))
+        paste()
+        drag((250, 200), (150, 200), [.option, .shift])
+        #expect(abs((model.layer?.angle ?? 0) - .pi / 2) < 0.001)
+        // A click beside it changes nothing.
+        drag((20, 20), (20, 20))
+        #expect(model.layer != nil)
+    }
+
+    @Test func snapsToTheEdge() {
+        model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        drag((200, 150), (346, 220), [])
+        #expect(model.layer?.bounds.maxX == 400)
+    }
+
+    @Test func selectedAreaMovesResizesAndErases() {
+        model.tool = .area
+        drag((50, 50), (150, 150))
+        let area = CGRect(x: 50, y: 50, width: 100, height: 100)
+        #expect(model.selection == area && !model.hasChanges)
+        // Control: only the border.
+        drag((150, 150), (170, 160), .control)
+        #expect(model.selection == CGRect(x: 50, y: 50, width: 120, height: 110) && model.layer == nil)
+        drag((100, 100), (90, 100), .control)
+        #expect(model.selection?.minX == 40 && !model.hasChanges)
+        // Nothing: the pixels. Esc puts them back.
+        drag((100, 100), (120, 100))
+        #expect(model.layer?.bounds.minX == 60)
+        key(escape)
+        #expect(model.layer == nil && model.selection == nil && !model.hasChanges)
+
+        model.selectAll()
+        #expect(model.selection == model.document.canvas)
+        key(delete)
+        #expect(model.canUndo && model.selection == nil)
+    }
+
+    @Test func blurOfTheSelectionIsOneStep() {
+        model.tool = .area
+        drag((50, 50), (150, 150))
+        for value in [10.0, 40, 70] { model.areaBlur = value }
+        #expect(model.shapes.count == 1 && abs(model.areaBlur - 70) < 0.001)
+        model.undo()
+        #expect(model.shapes.isEmpty && !model.hasChanges)
+    }
+
+    @Test func movedShapeEnlargesTheCanvas() {
+        model.tool = .badge
+        drag((100, 100), (100, 100))
+        #expect(model.selectedBadge == 1 && model.nextBadge == 2)
+        let radius = model.shapes[0].bounds.width / 2
+        model.tool = .select
+        drag((100, 100), (395, 100))
+        #expect(model.document.canvas.maxX == (395 + radius).rounded(.up))
+        model.undo()
+        #expect(model.document.canvas.maxX == 400 && model.shapes[0].start.x == 100)
+        key(delete)
+        #expect(model.shapes.isEmpty)
+    }
+
+    @Test func badgesAreRenumbered() {
+        model.tool = .badge
+        for x in [50, 150, 250] as [CGFloat] { drag((x, 50), (x, 50)) }
+        model.select(model.shapes[0].id)
+        model.deleteSelected()
+        model.renumberBadges()
+        #expect(model.shapes.map(\.kind) == [.badge(1), .badge(2)] && model.nextBadge == 3)
+    }
+
+    @Test func strokesAndEraser() {
+        model.tool = .highlighter
+        drag((50, 50), (150, 80), .shift)
+        #expect(model.shapes.count == 1 && model.shapes[0].points.count == 2)
+        #expect(model.shapes[0].color == RGBA.highlighters[0].color)
+        model.tool = .eraser
+        drag((100, 20), (100, 120))
+        // It went over the highlighter, both are pixels now.
+        #expect(model.shapes.isEmpty)
+        model.undo()
+        #expect(model.shapes.count == 1)
+    }
+
+    @Test func keysPickToolsAndTheWholeImageTurns() {
+        key(4, "h")
+        #expect(model.tool == .highlighter)
+        key(0, "a", .control)
+        #expect(model.tool == .area && model.selection != nil)
+        key(escape)
+        model.turn(.clockwise)
+        #expect(model.document.canvas.size == CGSize(width: 300, height: 400))
+    }
+
+    @Test func holdingAtTheEdgeScrollsAndEnlarges() async throws {
+        model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        canvas.mouseDown(with: mouse(.leftMouseDown, 200, 150, .command))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, 420, 150, .command))
+        let before = model.visible.maxX
+        // Other tests share the main thread, so the timer gets as long as it needs.
+        for _ in 0..<200 where model.visible.maxX <= before { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(model.visible.maxX > before)
+        canvas.mouseUp(with: mouse(.leftMouseUp, 420, 150, .command))
+        let after = model.visible.maxX
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.visible.maxX == after)
+    }
+}
