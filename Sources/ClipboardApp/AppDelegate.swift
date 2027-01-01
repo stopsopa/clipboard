@@ -26,6 +26,9 @@ import Combine
     private var subscriptions: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Tooltips (.help, toolTip) almost at once, macOS waits 1.5 s. In milliseconds, read by AppKit
+        // before the first tooltip. Undocumented: should it be gone one day, they are only slow again.
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 50])
         NSApp.appearance = model.config.theme.appearance
         NSApp.mainMenu = makeMainMenu()
         makeStatusItem()
