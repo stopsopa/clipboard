@@ -116,6 +116,18 @@ private func stripes(_ width: Int = 64, _ height: Int = 64) -> CGImage {
     }
 }
 
+@Suite struct StampTests {
+    @Test func exclamationMarkHasItsDot() throws {
+        var stamp = Annotation(kind: .stamp(.exclamation), start: CGPoint(x: 50, y: 50), end: .zero)
+        stamp.fontSize = 60
+        let image = try #require(ImageDocument(image: plain(100, 100, blue), shapes: [stamp]).flatten())
+        // The circle is 90 pixels wide: the line, the gap and the dot.
+        #expect(pixel(image, 50, 40) == [255, 255, 255, 255])
+        #expect(pixel(image, 50, 63)[2] < 100)
+        #expect(pixel(image, 50, 72) == [255, 255, 255, 255])
+    }
+}
+
 @Suite struct TextBoxTests {
     private func text(_ width: CGFloat) -> Annotation {
         var text = Annotation(

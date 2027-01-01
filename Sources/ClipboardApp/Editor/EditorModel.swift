@@ -81,7 +81,7 @@ struct ToolOptions: Equatable {
     var gradient: CGFloat = 0.3
     var dim: CGFloat = 0.5
     var spotlightBlur: CGFloat
-    var spotlightBorder = true
+    var spotlightBorder = false
 }
 
 /// Lets a value which is safe to read from any thread cross into a background closure.

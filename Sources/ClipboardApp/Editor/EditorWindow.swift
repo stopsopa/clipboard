@@ -153,14 +153,7 @@ struct EditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            Picker("Tool", selection: $model.tool) {
-                ForEach(EditorTool.allCases) { tool in
-                    Image(systemName: tool.symbol).help(tool.label).accessibilityLabel(tool.label).tag(tool)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            ToolPicker(tool: $model.tool)
 
             ColorPicker("Colour", selection: color, supportsOpacity: false).labelsHidden()
             // Icons instead of words: the toolbar has to fit into a narrow window.

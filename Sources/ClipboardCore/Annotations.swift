@@ -468,11 +468,12 @@ public enum ShapeRenderer {
         }
     }
 
-    /// A single point becomes a dot.
+    /// A single point becomes a dot. It needs some length, a window draws nothing without it.
     private static func addStroke(_ points: [CGPoint], _ context: CGContext) {
         guard let first = points.first else { return }
         context.move(to: first)
-        for point in points.count == 1 ? points[...] : points.dropFirst() { context.addLine(to: point) }
+        if points.count == 1 { context.addLine(to: CGPoint(x: first.x + 0.1, y: first.y)) }
+        for point in points.dropFirst() { context.addLine(to: point) }
     }
 
     private static func drawStamp(_ stamp: Annotation.Stamp, in box: CGRect, _ context: CGContext) {
@@ -490,7 +491,12 @@ public enum ShapeRenderer {
             context.addLines(between: [at(0.67, 0.33), at(0.33, 0.67)])
         case .exclamation:
             context.addLines(between: [at(0.5, 0.25), at(0.5, 0.55)])
-            context.addLines(between: [at(0.5, 0.75), at(0.5, 0.75)])
+            // A circle and not a line without length: a window doesn't draw such a line, only a bitmap does.
+            let dot = box.width * 0.15
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.strokePath()
+            context.fillEllipse(in: CGRect(
+                x: box.midX - dot / 2, y: at(0.5, 0.75).y - dot / 2, width: dot, height: dot))
         }
         context.strokePath()
     }

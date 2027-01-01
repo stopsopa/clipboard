@@ -101,6 +101,7 @@ around it (Info.plist, icon, version label) and signs it.
 | `Popup/VersionsButton.swift` | the "▸ 3" button of an image with versions |
 | `Editor/EditorModel.swift` | state of the editor: shapes, crop, undo, export settings, background encoding |
 | `Editor/CanvasView.swift` | the drawing area: mouse → shapes, moves, crop frame, text field |
+| `Editor/ToolPicker.swift` | the tools in the toolbar, each with its key below |
 | `Editor/TextHandleView.swift` | a handle of the text which is being written, leaves the keyboard in the text field |
 | `Editor/EditorWindow.swift` | the editor window, its toolbar and export controls (SwiftUI), Save |
 | `Editor/EditorOptions.swift` | second row of the editor (settings of the tool, shape or area), hints and the list of shortcuts |
