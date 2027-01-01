@@ -994,6 +994,12 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         field.placeholderString = "Text"
         field.delegate = self
         field.usesSingleLineMode = false
+        // Always wraps, also without a box: then the field is wider than the text. Changed while
+        // the field is edited, these two have no effect.
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
+        // The box around it is drawn by the canvas.
+        field.focusRingType = .none
         if let shape {
             model.checkpoint()
             model.remove(shape.id)
@@ -1016,8 +1022,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         let text = NSAttributedString(string: field.stringValue, attributes: [.font: font])
         // Without a box it is as wide as the text, with room for the next letter.
         let width = textBox.width > 0 ? textBox.width * zoom : max(font.pointSize * 3, text.size().width + font.pointSize)
-        field.cell?.wraps = textBox.width > 0
-        field.cell?.isScrollable = textBox.width <= 0
         let needed = textBox.width > 0 ? Annotation.height(of: text, width: width) : text.size().height
         field.frame = NSRect(
             x: position.x - 2, y: position.y, width: width + 4, height: max(line, needed, textBox.height * zoom) + 2)

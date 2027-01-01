@@ -293,6 +293,31 @@ import Testing
         #expect(!canvas.subviews.contains { $0 is TextHandleView })
     }
 
+    /// What the user sees while writing: lines in the live editor of the field, and its width.
+    private func liveText() -> (lines: Int, width: CGFloat)? {
+        guard let editor = field?.currentEditor() as? NSTextView, let layout = editor.layoutManager,
+              let container = editor.textContainer else { return nil }
+        layout.ensureLayout(for: container)
+        var lines = 0
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { _, _, _, _, _ in lines += 1 }
+        return (lines, layout.usedRect(for: container).width)
+    }
+
+    @Test(arguments: [false, true]) func writtenTextFollowsItsBox(_ startsWithBox: Bool) {
+        model.tool = .text
+        drag((50, 50), startsWithBox ? (350, 80) : (50, 50))
+        let editor = field?.currentEditor() as? NSTextView
+        editor?.insertText("several words in a line", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(liveText()?.lines == 1)
+        let wide = field?.frame.width ?? 0
+        dragFieldCorner(by: 120 - wide, 0)
+        #expect(liveText().map { $0.lines >= 2 && $0.width <= 124 } == true, "\(String(describing: liveText()))")
+        #expect(field?.currentEditor() === editor && editor?.string == "several words in a line")
+        // And back again.
+        dragFieldCorner(by: wide - 120, 0)
+        #expect(liveText()?.lines == 1)
+    }
+
     @Test func longTextWrapsAtTheEdgeOfTheImage() {
         model.tool = .text
         drag((200, 50), (200, 50))
