@@ -213,6 +213,47 @@ import Testing
         #expect(model.visible == model.document.canvas && model.visible.width == 400)
     }
 
+    @Test(arguments: [EditorTool.line, .arrow, .rectangle, .oval, .highlighter, .redact, .spotlight, .badge, .stamp])
+    func drawnShapeIsSelectedAndCanBeResized(_ tool: EditorTool) {
+        model.tool = tool
+        drag((100, 100), (200, 160))
+        #expect(model.tool == .select && model.selectedID == model.shapes.first?.id)
+        guard let before = model.shapes.first else { return }
+        let corner = before.hasHandles ? before.point(of: .bottomRight) : before.end
+        // Also where the comparison bar lies over it.
+        model.compare = corner.x / 400
+        drag((corner.x, corner.y), (corner.x + 30, corner.y + 30))
+        #expect(model.shapes.count == 1)
+        let after = model.shapes[0]
+        #expect(abs(after.bounds.maxX - before.bounds.maxX - 30) < 0.01)
+        #expect(abs(after.bounds.maxY - before.bounds.maxY - 30) < 0.01)
+        #expect(before.hasHandles == false || abs(after.bounds.minX - before.bounds.minX) < 0.01)
+        model.undo()
+        #expect(model.shapes[0] == before)
+    }
+
+    @Test func eraserStaysForTheNextStroke() {
+        model.tool = .eraser
+        drag((100, 20), (100, 120))
+        #expect(model.tool == .eraser)
+    }
+
+    @Test func clickInsideASpotlightPicksIt() {
+        model.tool = .arrow
+        drag((120, 120), (160, 120))
+        let arrow = model.selectedID
+        model.tool = .spotlight
+        drag((50, 50), (300, 250))
+        let spotlight = model.selectedID
+        drag((380, 280), (380, 280))
+        #expect(model.selectedID == nil)
+        drag((200, 200), (200, 200))
+        #expect(model.selectedID == spotlight)
+        // What it points at can be picked too, though it lies under it.
+        drag((140, 120), (140, 120))
+        #expect(model.selectedID == arrow)
+    }
+
     @Test func textIsWrittenInADrawnBox() {
         model.tool = .text
         drag((50, 50), (170, 90))
@@ -227,6 +268,38 @@ import Testing
         #expect(model.shapes[0].bounds.width == 220 && model.shapes[0].bounds.height <= first.height)
         model.undo()
         #expect(model.shapes[0].bounds == first)
+    }
+
+    private var field: NSTextField? { canvas.subviews.compactMap { $0 as? NSTextField }.first }
+
+    /// Drags the handle at this corner of the field by a distance.
+    private func dragFieldCorner(by x: CGFloat, _ y: CGFloat) {
+        guard let frame = field?.frame else { return }
+        let corner = CGPoint(x: frame.maxX + 1, y: frame.maxY + 1)
+        let handle = canvas.subviews.first { $0 is TextHandleView && hypot($0.frame.midX - corner.x, $0.frame.midY - corner.y) < 1 }
+        #expect(handle != nil && handle?.acceptsFirstResponder == false)
+        handle?.mouseDown(with: mouse(.leftMouseDown, corner.x - 24, corner.y - 24, []))
+        handle?.mouseDragged(with: mouse(.leftMouseDragged, corner.x - 24 + x, corner.y - 24 + y, []))
+    }
+
+    @Test func boxCanBeChangedWhileWriting() {
+        model.tool = .text
+        drag((50, 50), (170, 150))
+        field?.stringValue = "some words"
+        dragFieldCorner(by: 60, 20)
+        #expect(field?.stringValue == "some words" && field?.frame.width == 184)
+        write("some words")
+        #expect(model.shapes.count == 1 && model.shapes[0].bounds == CGRect(x: 50, y: 50, width: 180, height: 120))
+        #expect(!canvas.subviews.contains { $0 is TextHandleView })
+    }
+
+    @Test func longTextWrapsAtTheEdgeOfTheImage() {
+        model.tool = .text
+        drag((200, 50), (200, 50))
+        field?.stringValue = "a text which is much longer than the room up to the edge of the image"
+        canvas.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        write(field?.stringValue ?? "")
+        #expect(model.shapes.count == 1 && model.shapes[0].bounds.maxX == 400)
     }
 
     @Test func clickWritesWithoutABox() {
@@ -297,7 +370,10 @@ import Testing
 
     @Test func badgesAreRenumbered() {
         model.tool = .badge
-        for x in [50, 150, 250] as [CGFloat] { drag((x, 50), (x, 50)) }
+        for x in [50, 150, 250] as [CGFloat] {
+            model.tool = .badge
+            drag((x, 50), (x, 50))
+        }
         model.select(model.shapes[0].id)
         model.deleteSelected()
         model.renumberBadges()

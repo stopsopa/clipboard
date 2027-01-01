@@ -173,6 +173,39 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         return false
     }
 
+    /// What can be resized with handles around it: everything but lines, which have their two
+    /// ends, and texts, whose box changes how they wrap.
+    public var hasHandles: Bool {
+        switch kind {
+        case .line, .arrow, .text, .eraser: false
+        default: true
+        }
+    }
+
+    public var handles: [CropHandle] {
+        guard hasHandles else { return [] }
+        return CropHandle.allCases.filter {
+            if $0 == .move { return false }
+            switch kind {
+            // Always round.
+            case .badge, .stamp: return $0.isCorner
+            // A straight stroke can only get longer.
+            case .highlighter, .redact(_, brush: true):
+                let box = handleBox.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
+                return (box.width >= 1 || !$0.movesX) && (box.height >= 1 || !$0.movesY)
+            default: return true
+            }
+        }
+    }
+
+    /// The box with the handles, before its rotation.
+    private var handleBox: CGRect {
+        switch kind {
+        case .rectangle, .oval, .redact(_, brush: false), .spotlight: frame
+        default: bounds
+        }
+    }
+
     public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
 
     /// Turns an offset from the middle by `angle`.
@@ -184,14 +217,40 @@ public struct Annotation: Identifiable, Equatable, Sendable {
 
     /// Where a handle of the rotated box is.
     public func point(of handle: CropHandle) -> CGPoint {
-        let flat = handle.point(in: frame)
+        let flat = handle.point(in: handleBox)
+        if angle == 0 { return flat }
         let offset = Self.rotate(CGSize(width: flat.x - center.x, height: flat.y - center.y), by: angle)
         return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
     }
 
-    /// The box after one of its handles was dragged, the opposite side stays. `from` is the
+    /// The shape after one of its handles was dragged, the opposite side stays. `from` is the
     /// shape before.
-    public mutating func resizeBox(_ handle: CropHandle, from: Annotation, by delta: CGSize, keepRatio: Bool) {
+    public mutating func resize(_ handle: CropHandle, from: Annotation, by delta: CGSize, keepRatio: Bool) {
+        let endless = CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6)
+        switch kind {
+        case .badge, .stamp:
+            let box = CropMath.drag(from.bounds, handle: handle, by: delta, in: endless, ratio: 1)
+            fontSize = box.width / 1.5
+            start = CGPoint(x: box.midX, y: box.midY)
+            end = start
+        case .highlighter, .redact(_, brush: true):
+            // The way of the mouse is stretched, the thickness stays.
+            let inset = from.lineWidth / 2, old = from.bounds.insetBy(dx: inset, dy: inset)
+            let ratio = keepRatio && old.width >= 1 && old.height >= 1 ? old.width / old.height : nil
+            let box = CropMath.drag(old, handle: handle, by: delta, in: endless, ratio: ratio)
+            let scaleX = old.width >= 1 ? box.width / old.width : 1
+            let scaleY = old.height >= 1 ? box.height / old.height : 1
+            points = from.points.map {
+                CGPoint(
+                    x: old.width >= 1 ? box.minX + ($0.x - old.minX) * scaleX : $0.x,
+                    y: old.height >= 1 ? box.minY + ($0.y - old.minY) * scaleY : $0.y)
+            }
+        default:
+            resizeBox(handle, from: from, by: delta, keepRatio: keepRatio)
+        }
+    }
+
+    private mutating func resizeBox(_ handle: CropHandle, from: Annotation, by delta: CGSize, keepRatio: Bool) {
         let old = from.frame, endless = CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6)
         guard old.width > 0, old.height > 0 else { return }
         let rect = CropMath.drag(
@@ -246,16 +305,36 @@ public struct Annotation: Identifiable, Equatable, Sendable {
             return zip(points, points.dropFirst().isEmpty ? points[...] : points.dropFirst()).contains {
                 Self.distance(point, from: $0, to: $1) <= lineWidth / 2 + tolerance
             }
-        case .spotlight:
-            // Only its border: inside are the things it points at, and they can be picked too.
-            return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
-                && !frame.insetBy(dx: tolerance, dy: tolerance).contains(point)
+        case .oval, .spotlight(ellipse: true):
+            let room = (kind == .oval ? lineWidth / 2 : 0) + tolerance
+            return hypot(
+                (point.x - center.x) / max(1, frame.width / 2 + room),
+                (point.y - center.y) / max(1, frame.height / 2 + room)) <= 1
         case .redact(_, brush: false):
             let offset = Self.rotate(CGSize(width: point.x - center.x, height: point.y - center.y), by: -angle)
             return frame.insetBy(dx: -tolerance, dy: -tolerance)
                 .contains(CGPoint(x: center.x + offset.width, y: center.y + offset.height))
-        case .rectangle, .oval, .text, .badge, .stamp:
+        case .rectangle, .spotlight, .text, .badge, .stamp:
             return bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
+        }
+    }
+
+    /// Like `contains`, but only where something of the shape can be seen: the inside of a frame
+    /// or a spotlight is not it.
+    func isVisible(at point: CGPoint, tolerance: CGFloat) -> Bool {
+        guard contains(point, tolerance: tolerance) else { return false }
+        let inner: CGRect
+        switch kind {
+        case .rectangle, .oval: inner = frame.insetBy(dx: lineWidth / 2 + tolerance, dy: lineWidth / 2 + tolerance)
+        case .spotlight: inner = frame.insetBy(dx: tolerance, dy: tolerance)
+        default: return true
+        }
+        // Too small to have an inside.
+        if inner.isNull || inner.width <= 0 || inner.height <= 0 { return true }
+        switch kind {
+        case .oval, .spotlight(ellipse: true):
+            return hypot((point.x - center.x) / (inner.width / 2), (point.y - center.y) / (inner.height / 2)) >= 1
+        default: return !inner.contains(point)
         }
     }
 

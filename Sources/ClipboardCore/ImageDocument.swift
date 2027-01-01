@@ -59,6 +59,19 @@ public struct ImageDocument: @unchecked Sendable {
         return context.makeImage()
     }
 
+    // MARK: Picking
+
+    /// The shape a click at `point` means:
+    /// 1. the topmost one which can be seen there
+    /// 2. one whose inside is there: the selected one, otherwise the smallest. So a large frame or
+    ///    spotlight is picked with a click anywhere in it, and hides nothing that is inside
+    public func shape(at point: CGPoint, tolerance: CGFloat, selected: UUID?) -> Annotation? {
+        if let visible = shapes.last(where: { $0.isVisible(at: point, tolerance: tolerance) }) { return visible }
+        let around = shapes.filter { $0.contains(point, tolerance: tolerance) }
+        return around.first { $0.id == selected }
+            ?? around.min { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
+    }
+
     // MARK: Canvas
 
     /// Makes the canvas reach around `rect`. Pixels hidden by an earlier crop stay hidden.

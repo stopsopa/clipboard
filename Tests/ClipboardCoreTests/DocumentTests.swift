@@ -185,7 +185,7 @@ private func stripes(_ width: Int = 64, _ height: Int = 64) -> CGImage {
         #expect(shape.contains(CGPoint(x: 32, y: 14), tolerance: 0) && !shape.contains(CGPoint(x: 14, y: 32), tolerance: 0))
 
         var longer = shape
-        longer.resizeBox(.right, from: shape, by: CGSize(width: 0, height: 10), keepRatio: false)
+        longer.resize(.right, from: shape, by: CGSize(width: 0, height: 10), keepRatio: false)
         #expect(abs(longer.bounds.maxY - 62) < 0.001 && abs(longer.bounds.minY - shape.bounds.minY) < 0.001)
     }
 

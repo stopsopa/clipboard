@@ -68,8 +68,13 @@ while you drag. A vertical bar over the image compares both: left of it the imag
 encoded result; drag it, its place is remembered for the next image, like the size and place of the editor window. Nothing is stored until **Save as Version** (⌘S): the result is added under the original as a
 version, the original stays untouched. Versions are listed with → and hidden with ←.
 
-**Text.** With the text tool a click starts a text, a drag draws a box for it in which the lines wrap. The handles of a
-selected text change the box later; it gets higher when the text needs more room. ⌥ Enter starts a new line.
+**Shapes.** After drawing a shape the select tool (V) takes over, so it can be moved and resized at once: lines by their
+ends, everything else by the handles around it. A click anywhere inside a frame or a spotlight picks it, except on
+another shape. For the next one pick the tool again, or press its key.
+
+**Text.** With the text tool a click starts a text, a drag draws a box for it in which the lines wrap. The handles around
+it change the box, while writing and later when the text is selected; it gets higher when the text needs more room.
+Without a box the text wraps at the edge of the image. ⌥ Enter starts a new line.
 
 **Pixelate and blur.** A selected box has handles on all sides and a round knob which rotates it (or ⌥ on a handle), ⇧ in
 steps of 15°. The blur made with the slider of a selected area is such a box too: pick it with the select tool.

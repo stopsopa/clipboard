@@ -30,7 +30,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case stroke(UUID)
         case move(UUID, from: ImageDocument, at: CGPoint, started: Bool)
         case endpoint(UUID, isStart: Bool, started: Bool)
-        /// The box of a redaction. No handle: rotates it.
+        /// A shape with handles. No handle: rotates it.
         case box(UUID, CropHandle?, from: Annotation, at: CGPoint, started: Bool)
         case crop(CropHandle, from: CGRect, at: CGPoint)
         /// Draws the rectangle for a new text. A click without a drag writes without one.
@@ -57,6 +57,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var textOrigin = CGPoint.zero
     /// The rectangle of the text which is written, zero without one.
     private var textBox = CGSize.zero
+    /// The handles around the field, and the text as it was when one of them was pressed.
+    private var fieldHandles: [(handle: CropHandle, view: TextHandleView)] = []
+    private var fieldPress: (shape: Annotation, at: CGPoint)?
     /// The rectangle while it is drawn.
     private var pendingTextArea: CGRect?
     /// The text shape taken out of the model while it is edited.
@@ -295,25 +298,22 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func drawSelection() {
         guard let shape = model.shape(model.selectedID) else { return }
         NSColor.controlAccentColor.setStroke()
-        if shape.isRotatable { return drawBox(shape) }
-        let isEffect = shape.hasEndpoints && !shape.growsCanvas
-        if !shape.hasEndpoints || isEffect {
+        if shape.hasHandles { return drawBox(shape) }
+        if shape.text != nil {
             let outline = NSBezierPath(rect: toView(shape.bounds).insetBy(dx: -3, dy: -3))
             outline.setLineDash([4, 3], count: 2, phase: 0)
             outline.stroke()
-            if shape.text != nil {
-                for handle in Self.textHandles(toView(shape.bounds)) {
-                    drawHandle(at: handle.point(in: toView(shape.bounds).insetBy(dx: -3, dy: -3)), side: 8)
-                }
+            for handle in Self.handles(CropHandle.allCases, on: toView(shape.bounds).size) {
+                drawHandle(at: handle.point(in: toView(shape.bounds).insetBy(dx: -3, dy: -3)), side: 8)
             }
-            if !isEffect { return }
+            return
         }
         for point in [shape.start, shape.end] {
             drawHandle(at: toView(point), side: 10)
         }
     }
 
-    /// A redaction has all handles and the knob of a selected area.
+    /// Handles like the ones of a selected area, with the knob when the shape can be rotated.
     private func drawBox(_ shape: Annotation) {
         let outline = NSBezierPath()
         let corners = [CropHandle.topLeft, .topRight, .bottomRight, .bottomLeft].map { toView(shape.point(of: $0)) }
@@ -322,25 +322,28 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         outline.close()
         outline.setLineDash([4, 3], count: 2, phase: 0)
         outline.stroke()
+        for handle in handles(of: shape) { drawHandle(at: toView(shape.point(of: handle)), side: 10) }
+        guard shape.isRotatable else { return }
         let knob = knobPlace(top: toView(shape.point(of: .top)), angle: shape.angle)
         let stem = NSBezierPath()
         stem.move(to: toView(shape.point(of: .top)))
         stem.line(to: knob)
         stem.stroke()
-        for handle in CropHandle.allCases where handle != .move { drawHandle(at: toView(shape.point(of: handle)), side: 9) }
         NSColor.controlAccentColor.setFill()
         NSBezierPath(ovalIn: NSRect(x: knob.x - 5.5, y: knob.y - 5.5, width: 11, height: 11)).fill()
     }
 
-    /// A press on a handle or the knob of the selected redaction, nil beside them.
+    /// A press on a handle or the knob of the selected shape, nil beside them.
     private func boxDrag(_ shape: Annotation, at point: CGPoint, option: Bool) -> Drag? {
         let place = toView(point)
-        func near(_ other: CGPoint) -> Bool { hypot(other.x - place.x, other.y - place.y) <= 9 }
-        if near(knobPlace(top: toView(shape.point(of: .top)), angle: shape.angle)) {
+        // On a tiny shape the handles must leave something to move it with.
+        let size = min(shape.bounds.width, shape.bounds.height) * zoom, reach = min(10, max(5, size / 3))
+        func near(_ other: CGPoint) -> Bool { hypot(other.x - place.x, other.y - place.y) <= reach }
+        if shape.isRotatable, near(knobPlace(top: toView(shape.point(of: .top)), angle: shape.angle)) {
             return .box(shape.id, nil, from: shape, at: point, started: false)
         }
-        let handle = CropHandle.allCases.first { $0 != .move && near(toView(shape.point(of: $0))) }
-        return handle.map { .box(shape.id, option ? nil : $0, from: shape, at: point, started: false) }
+        let handle = handles(of: shape).first { near(toView(shape.point(of: $0))) }
+        return handle.map { .box(shape.id, option && shape.isRotatable ? nil : $0, from: shape, at: point, started: false) }
     }
 
     private func drawHandle(at center: CGPoint, side: CGFloat) {
@@ -352,32 +355,43 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         handle.stroke()
     }
 
-    /// The handles of a text which covers `rect` of the view. A small one has only its corners,
-    /// otherwise nothing of it would be left to drag.
-    private static func textHandles(_ rect: CGRect) -> [CropHandle] {
-        CropHandle.allCases.filter {
+    /// The handles there is room for on a shape of this size in the view. A small one has only its
+    /// corners, otherwise nothing of it would be left to drag.
+    private static func handles(_ all: [CropHandle], on size: CGSize) -> [CropHandle] {
+        let hasCorners = all.contains { $0.isCorner }
+        return all.filter {
             switch $0 {
             case .move: false
-            case .top, .bottom: rect.width >= 60
-            case .left, .right: rect.height >= 30
+            case .top, .bottom: size.width >= 60 || !hasCorners
+            case .left, .right: size.height >= 30 || !hasCorners
             default: true
             }
         }
     }
 
+    private func handles(of shape: Annotation) -> [CropHandle] {
+        func length(_ a: CropHandle, _ b: CropHandle) -> CGFloat {
+            hypot(shape.point(of: a).x - shape.point(of: b).x, shape.point(of: a).y - shape.point(of: b).y) * zoom
+        }
+        return Self.handles(
+            shape.handles, on: CGSize(width: length(.left, .right), height: length(.top, .bottom)))
+    }
+
     private func textHandle(of shape: Annotation?, at place: CGPoint) -> CropHandle? {
         guard let shape, shape.text != nil else { return nil }
         let rect = toView(shape.bounds)
-        return Self.textHandles(rect).first {
+        return Self.handles(CropHandle.allCases, on: rect.size).first {
             let center = $0.point(in: rect.insetBy(dx: -3, dy: -3))
             return hypot(center.x - place.x, center.y - place.y) <= 7
         }
     }
 
     private func drawTextArea() {
-        guard let pendingTextArea else { return }
+        // Drawn now, or already around the text which is written.
+        guard let box = pendingTextArea.map({ toView($0) }) ?? textField?.frame.insetBy(dx: -1, dy: -1)
+        else { return }
         NSColor.controlAccentColor.setStroke()
-        let outline = NSBezierPath(rect: toView(pendingTextArea))
+        let outline = NSBezierPath(rect: box)
         outline.setLineDash([4, 3], count: 2, phase: 0)
         outline.stroke()
     }
@@ -527,24 +541,27 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         commitText()
         window?.makeFirstResponder(self)
         frozen = viewport
-        // The comparison bar goes before the tools: it lies over everything.
-        if compareGrip?.contains(convert(event.locationInWindow, from: nil)) == true { return drag = .compare }
         let point = imagePoint(event), zoom = zoom
         func near(_ other: CGPoint, _ distance: CGFloat) -> Bool {
             hypot(point.x - other.x, point.y - other.y) <= distance / zoom
         }
 
-        if model.tool == .select || model.tool == .text, let selected = model.shape(model.selectedID),
+        if model.tool == .select, let selected = model.shape(model.selectedID),
            let handle = textHandle(of: selected, at: toView(point)) {
             return drag = .textBox(selected.id, handle, from: model.document, at: point, started: false)
         }
-
-        // Also right after drawing it, while the tool is still the same.
-        if model.tool == .select || model.tool == .redact, let selected = model.shape(model.selectedID),
-           selected.isRotatable,
-           let box = boxDrag(selected, at: point, option: event.modifierFlags.contains(.option)) {
-            return drag = box
+        if model.tool == .select, let selected = model.shape(model.selectedID) {
+            if let box = boxDrag(selected, at: point, option: event.modifierFlags.contains(.option)) {
+                return drag = box
+            }
+            if selected.hasEndpoints, !selected.hasHandles {
+                if near(selected.start, 10) { return drag = .endpoint(selected.id, isStart: true, started: false) }
+                if near(selected.end, 10) { return drag = .endpoint(selected.id, isStart: false, started: false) }
+            }
         }
+        // The comparison bar goes before the tools: it lies over everything.
+        // Only the handles of the selected shape are more important, they would be out of reach under it.
+        if compareGrip?.contains(convert(event.locationInWindow, from: nil)) == true { return drag = .compare }
 
         switch model.tool {
         case .area:
@@ -555,11 +572,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                 ?? (rect.contains(point) ? .move : nil)
             if let handle { drag = .crop(handle, from: rect, at: point) }
         case .select:
-            if let selected = model.shape(model.selectedID), selected.hasEndpoints, !selected.isRotatable {
-                if near(selected.start, 8) { return drag = .endpoint(selected.id, isStart: true, started: false) }
-                if near(selected.end, 8) { return drag = .endpoint(selected.id, isStart: false, started: false) }
-            }
-            guard let hit = model.shapes.last(where: { $0.contains(point, tolerance: 6 / zoom) }) else {
+            guard let hit = model.document.shape(at: point, tolerance: 8 / zoom, selected: model.selectedID)
+            else {
                 return model.select(nil)
             }
             model.select(hit.id)
@@ -711,7 +725,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             drag = .box(id, handle, from: from, at: start, started: true)
             model.update(id) {
                 if let handle {
-                    $0.resizeBox(
+                    $0.resize(
                         handle, from: from, by: moved(from: start, to: point, oneAxis: false), keepRatio: shift)
                 } else {
                     $0.angle = Self.rotated(
@@ -928,6 +942,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             }
         }
         if case .layer(_, let from, _) = drag { model.recordLayerStep(from: from) }
+        switch drag {
+        case .create(let id), .stroke(let id), .move(let id, _, _, _):
+            // Drawn: from here it is moved and resized. The eraser leaves nothing to do that with.
+            if model.tool != .select, model.shape(id) != nil { model.tool = .select }
+        // The sliders show the size it has now.
+        case .box: model.select(model.selectedID)
+        default: break
+        }
         if case .compare = drag { model.onCompareChanged?(model.compare) }
         var newText: (origin: CGPoint, box: CGSize)?
         if case .textArea(let start) = drag {
@@ -972,8 +994,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         field.placeholderString = "Text"
         field.delegate = self
         field.usesSingleLineMode = false
-        field.cell?.wraps = box.width > 0
-        field.cell?.isScrollable = box.width <= 0
         if let shape {
             model.checkpoint()
             model.remove(shape.id)
@@ -982,8 +1002,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         textOrigin = origin
         textBox = box
         textField = field
-        layoutTextField()
         addSubview(field)
+        addFieldHandles()
+        layoutTextField()
         window?.makeFirstResponder(field)
     }
 
@@ -992,14 +1013,64 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         guard let field = textField, let font = field.font else { return }
         let position = toView(textOrigin), line = ceil(font.pointSize * 1.25)
         // The field insets its text by 2 points, so the text doesn't jump when it is committed.
-        let width = textBox.width > 0 ? textBox.width * zoom : max(116, bounds.maxX - position.x - 12)
         let text = NSAttributedString(string: field.stringValue, attributes: [.font: font])
+        // Without a box it is as wide as the text, with room for the next letter.
+        let width = textBox.width > 0 ? textBox.width * zoom : max(font.pointSize * 3, text.size().width + font.pointSize)
+        field.cell?.wraps = textBox.width > 0
+        field.cell?.isScrollable = textBox.width <= 0
         let needed = textBox.width > 0 ? Annotation.height(of: text, width: width) : text.size().height
         field.frame = NSRect(
             x: position.x - 2, y: position.y, width: width + 4, height: max(line, needed, textBox.height * zoom) + 2)
+        let frame = field.frame.insetBy(dx: -1, dy: -1), shown = Self.handles(CropHandle.allCases, on: frame.size)
+        for (handle, view) in fieldHandles {
+            view.isHidden = !shown.contains(handle)
+            let center = handle.point(in: frame)
+            view.setFrameOrigin(CGPoint(x: center.x - TextHandleView.side / 2, y: center.y - TextHandleView.side / 2))
+        }
+        needsDisplay = true
     }
 
-    func controlTextDidChange(_ notification: Notification) { layoutTextField() }
+    private func addFieldHandles() {
+        fieldHandles = CropHandle.allCases.filter { $0 != .move }.map { handle in
+            let view = TextHandleView(
+                onPress: { [weak self] in self?.pressFieldHandle(at: $0) },
+                onDrag: { [weak self] in self?.dragFieldHandle(handle, to: $0) })
+            addSubview(view)
+            return (handle, view)
+        }
+    }
+
+    private func pressFieldHandle(at mouse: CGPoint) {
+        guard let field = textField else { return }
+        // An empty text has the height of one line too.
+        var shape = Annotation(
+            kind: .text(field.stringValue.isEmpty ? " " : field.stringValue), start: textOrigin, end: textOrigin,
+            fontSize: editedShape?.fontSize ?? model.fontSize)
+        shape.box = textBox.width > 0 ? textBox : CGSize(width: (field.frame.width - 4) / zoom, height: 0)
+        fieldPress = (shape, toImage(convert(mouse, from: nil)))
+    }
+
+    private func dragFieldHandle(_ handle: CropHandle, to mouse: CGPoint) {
+        guard let fieldPress else { return }
+        let point = toImage(convert(mouse, from: nil))
+        var shape = fieldPress.shape
+        shape.resizeText(
+            handle, from: fieldPress.shape, by: moved(from: fieldPress.at, to: point, oneAxis: false))
+        textOrigin = shape.start
+        textBox = shape.box
+        layoutTextField()
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if let field = textField, let font = field.font, textBox.width <= 0 {
+            // No space left up to the edge of the image: from here it wraps. Not when it starts so
+            // close to the edge that only some letters would fit into a line.
+            let room = model.document.canvas.maxX - textOrigin.x
+            let width = NSAttributedString(string: field.stringValue, attributes: [.font: font]).size().width
+            if width / zoom > room, room * zoom > font.pointSize * 4 { textBox = CGSize(width: room, height: 0) }
+        }
+        layoutTextField()
+    }
 
     private func commitText() {
         guard let field = textField else { return }
@@ -1007,6 +1078,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         textField = nil
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         field.removeFromSuperview()
+        fieldHandles.forEach { $0.view.removeFromSuperview() }
+        fieldHandles = []
+        fieldPress = nil
+        needsDisplay = true
         let edited = editedShape
         editedShape = nil
         guard !text.isEmpty else { return }
@@ -1015,9 +1090,13 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             lineWidth: model.lineWidth, fontSize: model.fontSize)
         shape.kind = .text(text)
         shape.box = textBox
+        shape.start = textOrigin
+        shape.end = textOrigin
         if edited == nil { model.checkpoint() }
         model.shapes.append(shape)
         model.select(shape.id)
+        // As after drawing any other shape. Not when another tool was picked while writing.
+        if model.tool == .text { model.tool = .select }
     }
 
     /// Esc in the text field gives up what was typed: a new text is not added, an edited one
@@ -1026,6 +1105,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(NSResponder.cancelOperation(_:)), let field = textField else { return false }
         field.stringValue = editedShape?.text ?? ""
+        if let editedShape {
+            textOrigin = editedShape.start
+            textBox = editedShape.box
+        }
         commitText()
         window?.makeFirstResponder(self)
         return true

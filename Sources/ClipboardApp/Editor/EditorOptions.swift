@@ -196,11 +196,10 @@ struct EditorHelp: View {
                 Hint("⌫", "erase"), Hint("Esc", "deselect"),
             ]
         }
-        if model.tool == .select || model.tool == .redact, model.shape(model.selectedID)?.isRotatable == true {
-            return [
-                Hint("Handles", "resize"), Hint("⇧", "keep ratio"), Hint("Knob, ⌥ handle", "rotate (⇧ 15°)"),
-                Hint("⌘", "no snapping"), Hint("⌫", "delete"),
-            ]
+        if model.tool == .select, let shape = model.shape(model.selectedID), shape.hasHandles {
+            return [Hint("Drag", "move"), Hint("Handles", "resize"), Hint("⇧", "keep ratio / one direction")]
+                + (shape.isRotatable ? [Hint("Knob, ⌥ handle", "rotate (⇧ 15°)")] : [])
+                + [Hint("⌘", "no snapping"), Hint("⌫", "delete")]
         }
         if model.tool == .select, model.shape(model.selectedID)?.text != nil {
             return [
@@ -223,7 +222,7 @@ struct EditorHelp: View {
         case .badge, .stamp: return [Hint("Click", "add one, keep the button down to place it")]
         case .text:
             return [
-                Hint("Click", "write"), Hint("Drag", "draw a box, the text wraps in it"),
+                Hint("Click", "write"), Hint("Drag", "draw a box"), Hint("Handles", "change the box while writing"),
                 Hint("⌥ Enter", "new line"), Hint("Enter", "done"),
             ]
         case .crop: return [Hint("⇧", "free the ratio"), Hint("Enter", "apply"), Hint("Esc", "cancel")]
