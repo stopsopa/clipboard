@@ -131,7 +131,6 @@ trap 'open dist/Clipboard.app' EXIT
 /bin/bash scripts/fix-permissions.sh --reset
 `,
       description: `Accessibility has no effect: release build, sign the copy in /Applications like dist/, remove the permission, restart the app. Then allow it once by hand  [scripts/fix-permissions.sh]`,
-      confirm: true,
     },
     [`dev`]: {
       command: `
