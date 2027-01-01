@@ -251,7 +251,8 @@ A click on the right third of an image row, or E, calls `AppDelegate.openEditor`
 - Effects (redaction, spotlight) read the pixels under them, and replace them (`.copy`): painted over, hidden text
   could shine through. Keep that when changing `ShapeRenderer`.
 - During a drag the viewport is `frozen`, otherwise a fitted image would shrink while the canvas grows. Autoscroll
-  moves that frozen viewport and repeats the drag with the last mouse event.
+  moves that frozen viewport and repeats the drag with the present place of the mouse. It stops while a third of the
+  view still shows the image: without that limit the image is lost and nothing can be dragged back to it.
 - Crop: the frame keeps its ratio (`CropMath.drag` with `ratio`), Shift passes `nil`. ↩ applies, ⎋ cancels.
 - Every change schedules a background encode (`scheduleEncode`), its result feeds "Result: 38 KB" and the
   part of the canvas right of the comparison bar (`EditorModel.compare`, remembered in `Config.editorCompare`,

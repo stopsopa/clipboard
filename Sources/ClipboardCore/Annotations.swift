@@ -379,6 +379,7 @@ public enum CropHandle: CaseIterable, Sendable {
     /// Whether dragging the handle moves a vertical (x) or a horizontal (y) side.
     public var movesX: Bool { self != .top && self != .bottom }
     public var movesY: Bool { self != .left && self != .right }
+    public var isCorner: Bool { movesX && movesY && self != .move }
 }
 
 public enum CropMath {

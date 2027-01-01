@@ -11,7 +11,8 @@ import Combine
 /// - none: the pixels (drag inside moves them, a handle resizes them)
 /// - Control: only the border (clips a floating image, changes which area is selected)
 /// - Option: a handle rotates, a drag inside moves a copy
-/// - Shift: constrains (ratio, one direction, steps of 15 degrees)
+/// - Shift: frees the ratio of a corner which resizes, as in the crop tool. Everything else it
+///   constrains (one direction, steps of 15 degrees, the ratio while clipping)
 /// - Command: no snapping
 final class CanvasView: NSView, NSTextFieldDelegate {
     /// What a drag does to a floating layer.
@@ -60,7 +61,13 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var frozen: Viewport?
     private var guides = SnapMath.Result()
     private var autoscroll: Timer?
-    private var lastDragEvent: NSEvent?
+    private var dragFlags: NSEvent.ModifierFlags = []
+    /// Where the mouse is in the window now, nil when its button is up. Asked by the autoscroll
+    /// and not taken from the last event, which may be old while drawing keeps the app busy.
+    /// A variable for the tests, which have no real mouse.
+    var heldMouse: (NSWindow) -> CGPoint? = { window in
+        NSEvent.pressedMouseButtons & 1 == 1 ? window.mouseLocationOutsideOfEventStream : nil
+    }
     private var loadingPaste = false
 
     private static let margin: CGFloat = 24
@@ -538,22 +545,23 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        lastDragEvent = event
-        continueDrag(event)
-        updateAutoscroll()
+        dragFlags = event.modifierFlags
+        continueDrag(event.locationInWindow)
+        if autoscrollStep(event.locationInWindow) == .zero { stopAutoscroll() } else { startAutoscroll() }
     }
 
     /// Also called by the autoscroll: the mouse rests, but the image moves under it.
-    private func continueDrag(_ event: NSEvent) {
-        let snaps = !event.modifierFlags.contains(.command)
+    /// `mouse` is in the window.
+    private func continueDrag(_ mouse: CGPoint) {
+        let snaps = !dragFlags.contains(.command)
         guides = SnapMath.Result()
-        let point = imagePoint(event), shift = event.modifierFlags.contains(.shift)
+        let point = toImage(convert(mouse, from: nil)), shift = dragFlags.contains(.shift)
         switch drag {
         case .none:
             break
         case .compare:
             let frame = displayRect
-            let x = convert(event.locationInWindow, from: nil).x
+            let x = convert(mouse, from: nil).x
             model.compare = min(max((x - frame.minX) / frame.width, 0), 1)
         case .create(let id):
             model.update(id) { $0.end = Self.constrain(point, from: $0.start, kind: $0.kind, shift) }
@@ -605,7 +613,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             model.liftSelection(copy: copy)
             guard let layer = model.layer else { return drag = .none }
             drag = .layer(mode, from: layer, at: start)
-            continueDrag(event)
+            continueDrag(mouse)
         case .layer(let mode, let from, let start):
             dragLayer(mode, from: from, start: start, point: point, shift: shift, snaps: snaps)
         case .crop(let handle, let from, let start):
@@ -641,7 +649,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             }
         case .resize(let handle):
             var delta = moved(from: start, to: point, oneAxis: false)
-            if snaps && !shift && from.angle == 0 {
+            // A picture is rarely meant to be distorted. A side is there to stretch it.
+            let keepRatio = handle.isCorner && !shift
+            if snaps && keepRatio && from.angle == 0 {
+                delta = snappedCorner(handle, of: from, by: delta, to: targets)
+            } else if snaps && !keepRatio && from.angle == 0 {
                 let corner = from.point(of: handle)
                 let target = CGRect(
                     x: corner.x + delta.width, y: corner.y + delta.height, width: 0, height: 0)
@@ -651,7 +663,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                 delta.width += guides.delta.width
                 delta.height += guides.delta.height
             }
-            layer.resize(handle, by: delta, keepRatio: shift)
+            layer.resize(handle, by: delta, keepRatio: keepRatio)
         case .clip(let handle):
             layer.clip(
                 handle, by: moved(from: start, to: point, oneAxis: shift && handle == .move), keepRatio: shift)
@@ -670,32 +682,69 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         model.setLayer(layer)
     }
 
+    /// With a fixed ratio only one of the two sides of a corner can meet a guide, the nearer one.
+    /// The other side follows from the ratio. Returns `delta` when there is no guide close by.
+    private func snappedCorner(
+        _ handle: CropHandle, of layer: FloatingLayer, by delta: CGSize, to targets: [CGRect]
+    ) -> CGSize {
+        var resized = layer
+        resized.resize(handle, by: delta, keepRatio: true)
+        let now = resized.point(of: handle), before = layer.point(of: handle)
+        guides = SnapMath.snap(CGRect(origin: now, size: .zero), to: targets, tolerance: 6 / zoom)
+        if guides.x != nil && guides.y != nil {
+            if abs(guides.delta.width) <= abs(guides.delta.height) { guides.y = nil } else { guides.x = nil }
+        }
+        // From the middle to the corner, its signs say in which direction the layer grows.
+        let half = CGSize(width: before.x - layer.center.x, height: before.y - layer.center.y)
+        let growth: CGFloat
+        if let x = guides.x {
+            growth = (x - before.x) / (2 * half.width)
+        } else if let y = guides.y {
+            growth = (y - before.y) / (2 * half.height)
+        } else {
+            return delta
+        }
+        return CGSize(width: growth * 2 * half.width, height: growth * 2 * half.height)
+    }
+
     // MARK: Autoscroll
 
-    /// How far the view has to scroll per tick for a mouse at its edge, in points.
-    private func autoscrollStep(_ event: NSEvent) -> CGSize {
-        let growing: Bool
+    /// How far the view has to scroll per tick for a mouse at its edge, in points. `mouse` is in
+    /// the window.
+    private func autoscrollStep(_ mouse: CGPoint) -> CGSize {
+        // What is moved or resized makes the image larger, so there is no end of it to stop at.
+        // The image as it was before the drag is the measure then: a third of the view keeps
+        // showing it, otherwise it gets lost and there is no way to drag anything back to it.
+        let anchor: CGRect?
         switch drag {
         case .none, .compare, .layer(.rotate, _, _), .lift: return .zero
-        case .layer(.move, _, _), .layer(.resize, _, _): growing = true
-        case .move(let id, _, _, _): growing = model.shape(id)?.growsCanvas ?? false
-        default: growing = false
+        case .layer(.move, _, _), .layer(.resize, _, _): anchor = toView(model.document.canvas)
+        case .move(let id, let from, _, _):
+            anchor = model.shape(id)?.growsCanvas == true ? toView(from.canvas) : nil
+        default: anchor = nil
         }
-        let mouse = convert(event.locationInWindow, from: nil), frame = displayRect, edge: CGFloat = 28
-        // What makes the image larger may scroll on for ever, everything else only as far as
-        // there is more of the image to see.
-        func step(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat, _ first: CGFloat, _ last: CGFloat) -> CGFloat {
-            if value < low + edge && (growing || first < low) { return -min(20, (low + edge - value) / 3) }
-            if value > high - edge && (growing || last > high) { return min(20, (value - high + edge) / 3) }
+        let mouse = convert(mouse, from: nil), frame = displayRect, edge: CGFloat = 28, fastest: CGFloat = 10
+        func step(
+            _ value: CGFloat, _ view: ClosedRange<CGFloat>, _ image: ClosedRange<CGFloat>, _ kept: ClosedRange<CGFloat>?
+        ) -> CGFloat {
+            let low = view.lowerBound, high = view.upperBound
+            // How far it may go to either side.
+            var back = max(0, low - image.lowerBound), ahead = max(0, image.upperBound - high)
+            if let kept {
+                let rest = min((high - low) / 3, kept.upperBound - kept.lowerBound)
+                back = max(0, high - rest - kept.lowerBound)
+                ahead = max(0, kept.upperBound - low - rest)
+            }
+            if value < low + edge { return -min(fastest, (low + edge - value) / 4, back) }
+            if value > high - edge { return min(fastest, (value - high + edge) / 4, ahead) }
             return 0
         }
         return CGSize(
-            width: step(mouse.x, bounds.minX, bounds.maxX, frame.minX, frame.maxX),
-            height: step(mouse.y, bounds.minY, bounds.maxY, frame.minY, frame.maxY))
+            width: step(mouse.x, bounds.minX...bounds.maxX, frame.minX...frame.maxX, anchor.map { $0.minX...$0.maxX }),
+            height: step(mouse.y, bounds.minY...bounds.maxY, frame.minY...frame.maxY, anchor.map { $0.minY...$0.maxY }))
     }
 
-    private func updateAutoscroll() {
-        guard let event = lastDragEvent, autoscrollStep(event) != .zero else { return stopAutoscroll() }
+    private func startAutoscroll() {
         guard autoscroll == nil else { return }
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.autoscrollTick() }
@@ -704,14 +753,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         autoscroll = timer
     }
 
-    private func autoscrollTick() {
-        guard let event = lastDragEvent, var next = frozen else { return stopAutoscroll() }
-        let step = autoscrollStep(event)
+    func autoscrollTick() {
+        guard let mouse = window.flatMap(heldMouse), var next = frozen else { return stopAutoscroll() }
+        let step = autoscrollStep(mouse)
         guard step != .zero else { return stopAutoscroll() }
         next.center.x += step.width / next.zoom
         next.center.y += step.height / next.zoom
         frozen = next
-        continueDrag(event)
+        continueDrag(mouse)
         needsDisplay = true
     }
 
@@ -722,7 +771,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     override func mouseUp(with event: NSEvent) {
         stopAutoscroll()
-        lastDragEvent = nil
         // A click without a drag leaves nothing behind.
         if case .create(let id) = drag, let shape = model.shape(id),
            hypot(shape.end.x - shape.start.x, shape.end.y - shape.start.y) < 3 / zoom {

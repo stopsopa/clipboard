@@ -78,8 +78,9 @@ for blur. The line under the image shows what the modifiers do at the moment, it
 | mouse | pasted image | selected area |
 | --- | --- | --- |
 | drag inside | move | move the pixels, ⌥ a copy of them |
-| drag a handle | resize | resize the pixels |
-| ⇧ | keep the ratio, one direction | the same |
+| drag a corner | resize with the same ratio, ⇧ frees it | the same with the pixels |
+| drag a side | stretch | the same with the pixels |
+| ⇧ drag inside | move in one direction | the same |
 | ⌃ | clip | change or move only the border |
 | ⌥ on a handle, or the round knob | rotate, ⇧ in steps of 15° | the same |
 | ⌘ | no snapping to edges and middles | the same |

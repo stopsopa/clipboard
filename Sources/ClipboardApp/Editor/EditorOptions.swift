@@ -184,14 +184,14 @@ struct EditorHelp: View {
     @MainActor static func hints(_ model: EditorModel) -> [Hint] {
         if model.layer != nil {
             return [
-                Hint("Drag", "move, handles resize"), Hint("⇧", "keep ratio / one direction"),
+                Hint("Drag", "move, handles resize"), Hint("⇧", "one direction / corner: free ratio"),
                 Hint("⌃", "clip"), Hint("⌥ handle", "rotate (⇧ 15°)"), Hint("⌘", "no snapping"),
                 Hint("↩", "place"), Hint("⎋", "cancel"),
             ]
         }
         if model.selection != nil {
             return [
-                Hint("Drag", "move pixels, handles resize"), Hint("⇧", "keep ratio / one direction"),
+                Hint("Drag", "move pixels, handles resize"), Hint("⇧", "one direction / corner: free ratio"),
                 Hint("⌃", "only the border"), Hint("⌥", "inside: copy, handle: rotate"),
                 Hint("⌫", "erase"), Hint("⎋", "deselect"),
             ]
@@ -217,8 +217,9 @@ struct EditorHelp: View {
     private static let sections: [(title: String, hints: [Hint])] = [
         ("Pasted image and selected area", [
             Hint("drag inside", "move the pixels"),
-            Hint("drag a handle", "resize"),
-            Hint("⇧ drag", "keep the ratio; move in one direction"),
+            Hint("drag a corner", "resize, keeps the ratio, ⇧ frees it"),
+            Hint("drag a side", "stretch"),
+            Hint("⇧ drag inside", "move in one direction"),
             Hint("⌃ drag a handle", "pasted: clip. Selected area: change only the border"),
             Hint("⌃ drag inside", "move only the border over the pixels"),
             Hint("⌥ drag a handle, or the knob", "rotate, with ⇧ in steps of 15°"),

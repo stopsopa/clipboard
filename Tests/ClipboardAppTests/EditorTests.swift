@@ -75,11 +75,18 @@ import Testing
             model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
         }
         paste()
-        drag((250, 200), (270, 230))
+        // A corner keeps the ratio, Shift frees it. A side stretches, with and without Shift.
+        drag((250, 200), (270, 200))
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 120, height: 120))
+        paste()
+        drag((250, 200), (270, 230), [.shift, .command])
         #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 120, height: 130))
         paste()
-        drag((250, 200), (270, 200), .shift)
-        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 120, height: 120))
+        drag((250, 150), (270, 150))
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 120, height: 100))
+        paste()
+        drag((250, 150), (270, 150), [.shift, .command])
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 120, height: 100))
         paste()
         drag((250, 200), (230, 190), .control)
         #expect(model.layer?.bounds == CGRect(x: 150, y: 100, width: 80, height: 90))
@@ -96,6 +103,20 @@ import Testing
         model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
         drag((200, 150), (346, 220), [])
         #expect(model.layer?.bounds.maxX == 400)
+    }
+
+    @Test func cornerSnapsWithItsRatio() {
+        model.paste(Self.image(100, 50), at: CGPoint(x: 200, y: 150))
+        // 4 pixels before the bottom edge of the image: the height meets it, the width follows.
+        drag((250, 175), (350, 296), [])
+        #expect(model.layer?.bounds == CGRect(x: 150, y: 125, width: 350, height: 175))
+    }
+
+    @Test func cornerOfASelectedAreaKeepsTheRatio() {
+        model.tool = .area
+        drag((50, 50), (150, 100))
+        drag((150, 100), (190, 100))
+        #expect(model.layer?.bounds == CGRect(x: 50, y: 50, width: 140, height: 70))
     }
 
     @Test func selectedAreaMovesResizesAndErases() {
@@ -177,8 +198,10 @@ import Testing
 
     @Test func holdingAtTheEdgeScrollsAndEnlarges() async throws {
         model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        let held = mouse(.leftMouseDragged, 420, 150, .command)
+        canvas.heldMouse = { _ in held.locationInWindow }
         canvas.mouseDown(with: mouse(.leftMouseDown, 200, 150, .command))
-        canvas.mouseDragged(with: mouse(.leftMouseDragged, 420, 150, .command))
+        canvas.mouseDragged(with: held)
         let before = model.visible.maxX
         // Other tests share the main thread, so the timer gets as long as it needs.
         for _ in 0..<200 where model.visible.maxX <= before { try await Task.sleep(for: .milliseconds(25)) }
@@ -187,5 +210,43 @@ import Testing
         let after = model.visible.maxX
         try await Task.sleep(for: .milliseconds(100))
         #expect(model.visible.maxX == after)
+    }
+
+    /// However long it is held at an edge or outside of the window: the image stays in sight,
+    /// and the pasted one can be dragged back over it with the same press.
+    @Test(arguments: [(900, 150), (-500, 150), (200, 900), (200, -500)] as [(CGFloat, CGFloat)])
+    func scrollingNeverLosesTheImage(_ outside: (CGFloat, CGFloat)) {
+        model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        var held = mouse(.leftMouseDragged, outside.0, outside.1, .command)
+        canvas.heldMouse = { _ in held.locationInWindow }
+        canvas.mouseDown(with: mouse(.leftMouseDown, 200, 150, .command))
+        canvas.mouseDragged(with: held)
+        for _ in 0..<2000 { canvas.autoscrollTick() }
+        let size = model.visible.size
+        canvas.autoscrollTick()
+        #expect(model.visible.size == size && max(size.width, size.height) < 1500)
+
+        let base = model.document.canvas
+        let low = canvas.toView(base.origin), high = canvas.toView(CGPoint(x: base.maxX, y: base.maxY))
+        let seen = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+            .intersection(canvas.bounds)
+        #expect(seen.width >= 110 && seen.height >= 110)
+
+        // To the middle of what is seen of the image.
+        held = mouse(.leftMouseDragged, seen.midX - 24, seen.midY - 24, .command)
+        canvas.mouseDragged(with: held)
+        #expect(model.layer.map { base.contains($0.center) } == true)
+        canvas.mouseUp(with: held)
+    }
+
+    @Test func scrollingStopsWhenTheButtonIsUp() {
+        model.paste(Self.image(100, 100), at: CGPoint(x: 200, y: 150))
+        canvas.heldMouse = { _ in nil }
+        canvas.mouseDown(with: mouse(.leftMouseDown, 200, 150, .command))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, 420, 150, .command))
+        let before = model.visible
+        for _ in 0..<50 { canvas.autoscrollTick() }
+        #expect(model.visible == before)
+        canvas.mouseUp(with: mouse(.leftMouseUp, 420, 150, .command))
     }
 }
