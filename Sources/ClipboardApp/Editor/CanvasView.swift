@@ -122,7 +122,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     // MARK: Geometry: points of the view <-> pixels of the image
 
     private var viewport: Viewport {
-        if let current = frozen ?? manual { return current }
+        // While a layer is rotated a fitted image keeps fitting: its corners make the image larger
+        // on all sides at once, and there is no edge the mouse could scroll to.
+        var isRotating = false
+        if case .layer(.rotate, _, _) = drag { isRotating = true }
+        if let current = manual != nil || !isRotating ? frozen ?? manual : nil { return current }
         let visible = model.visible
         return Viewport(
             zoom: max(0.01, min(
@@ -136,8 +140,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     /// Where the kept part of the image is drawn.
     private var displayRect: CGRect { toView(model.visible) }
 
-    private func toImage(_ point: CGPoint) -> CGPoint {
-        let viewport = viewport
+    private func toImage(_ point: CGPoint, in other: Viewport? = nil) -> CGPoint {
+        let viewport = other ?? viewport
         return CGPoint(
             x: viewport.center.x + (point.x - bounds.midX) / viewport.zoom,
             y: viewport.center.y + (point.y - bounds.midY) / viewport.zoom)
@@ -657,7 +661,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func continueDrag(_ mouse: CGPoint) {
         let snaps = !dragFlags.contains(.command)
         guides = SnapMath.Result()
-        let point = toImage(convert(mouse, from: nil)), shift = dragFlags.contains(.shift)
+        // Always measured as at the press, also when the image is zoomed meanwhile. Otherwise
+        // the zoom would change the angle, and that the zoom again.
+        let point = toImage(convert(mouse, from: nil), in: frozen), shift = dragFlags.contains(.shift)
         switch drag {
         case .none:
             break
@@ -765,7 +771,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         _ mode: LayerDrag, from: FloatingLayer, start: CGPoint, point: CGPoint, shift: Bool, snaps: Bool
     ) {
         var layer = from
-        let targets = [model.document.canvas] + model.shapes.filter { $0.points.isEmpty }.map(\.bounds)
+        // An empty canvas is not shown, a guide at its edge would come from nowhere.
+        let targets = (from.isEverything ? [] : [model.document.canvas]) + model.shapes.filter { $0.points.isEmpty }.map(\.bounds)
         switch mode {
         case .move:
             let delta = moved(from: start, to: point, oneAxis: shift)

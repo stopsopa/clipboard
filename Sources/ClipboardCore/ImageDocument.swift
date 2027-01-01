@@ -116,12 +116,34 @@ public struct ImageDocument: @unchecked Sendable {
         let area = rect.integral.intersection(canvas)
         guard !area.isEmpty, let part = render(area) else { return nil }
         if !copy { clear(area) }
-        return FloatingLayer(image: part, center: CGPoint(x: area.midX, y: area.midY), isNew: copy)
+        var layer = FloatingLayer(image: part, center: CGPoint(x: area.midX, y: area.midY), isNew: copy)
+        layer.isEverything = !copy && isBlank
+        return layer
+    }
+
+    /// True when nothing can be seen in it.
+    private var isBlank: Bool {
+        guard let image = flatten(),
+              let context = ImageCodec.context(width: image.width, height: image.height) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let data = context.data else { return false }
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<image.height {
+            let row = bytes + y * context.bytesPerRow
+            for x in 0..<image.width where row[x * 4 + 3] != 0 { return false }
+        }
+        return true
+    }
+
+    /// The canvas with a layer on it: it reaches around both. When the layer is all there is, the
+    /// canvas fits it tightly, also when the layer gets smaller than the canvas was.
+    public func canvas(with layer: FloatingLayer) -> CGRect {
+        layer.isEverything ? layer.pixelBounds : canvas.union(layer.pixelBounds)
     }
 
     /// Paints a layer into the picture, the canvas grows around it.
     public mutating func embed(_ layer: FloatingLayer) {
-        let area = canvas.union(layer.pixelBounds)
+        let area = canvas(with: layer)
         guard Self.fits(area) else { return }
         // The layer covers what is under it, shapes too. The others stay objects.
         rasterize(touching: layer.bounds)
@@ -187,6 +209,8 @@ public struct FloatingLayer: @unchecked Sendable {
     public private(set) var blur: CGFloat = 0
     /// Pasted or copied: giving it up leaves nothing behind. Otherwise it was cut out.
     public let isNew: Bool
+    /// Cut out, and nothing visible was left behind.
+    public fileprivate(set) var isEverything = false
     /// What is drawn: the clipped and blurred part of `image`.
     private var content: CGImage
 

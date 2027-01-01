@@ -184,7 +184,7 @@ struct Unchecked<Value>: @unchecked Sendable {
     /// The part of the image which is kept, with the room a floating layer needs around it.
     var visible: CGRect {
         guard let layer else { return document.canvas }
-        return document.canvas.union(layer.pixelBounds)
+        return document.canvas(with: layer)
     }
     var hasChanges: Bool { !undoStack.isEmpty || layer != nil }
     /// The strongest blur and the largest block of pixels.
@@ -412,7 +412,7 @@ struct Unchecked<Value>: @unchecked Sendable {
         guard layer != nil else { return }
         var changed = changed
         changed.align()
-        guard ImageDocument.fits(document.canvas.union(changed.pixelBounds)) else { return }
+        guard ImageDocument.fits(document.canvas(with: changed)) else { return }
         layer = changed
     }
 

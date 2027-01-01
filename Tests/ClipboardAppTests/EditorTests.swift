@@ -168,6 +168,51 @@ import Testing
         #expect(model.shapes[0].angle == 0 && model.shapes[0].frame == CGRect(x: 100, y: 100, width: 100, height: 40))
     }
 
+    @Test func rotatingKeepsAllOfTheImageInSight() {
+        model.selectAll()
+        let canvasBefore = canvas.toView(CGPoint(x: 400, y: 0)).x - canvas.toView(.zero).x
+        func step(_ x: CGFloat, _ y: CGFloat) {
+            canvas.mouseDragged(with: mouse(.leftMouseDragged, x, y, [.option, .shift]))
+        }
+        func fits() -> Bool {
+            let area = model.visible
+            return [area.origin, CGPoint(x: area.maxX, y: area.maxY)].map { canvas.toView($0) }
+                .allSatisfy { canvas.bounds.insetBy(dx: 20, dy: 20).contains($0) }
+        }
+        // The right side, a quarter turn around the middle in steps, and back.
+        canvas.mouseDown(with: mouse(.leftMouseDown, 400, 150, .option))
+        for (place, angle) in [((341, 291), 45.0), ((200, 350), 90), ((341, 291), 45)] as [((CGFloat, CGFloat), Double)] {
+            step(place.0, place.1)
+            #expect(abs((model.layer?.angle ?? 0) * 180 / .pi - angle) < 0.001)
+            #expect(fits() && model.visible.height > 300)
+        }
+        step(400, 150)
+        #expect(canvas.toView(CGPoint(x: 400, y: 0)).x - canvas.toView(.zero).x == canvasBefore)
+        canvas.mouseUp(with: mouse(.leftMouseUp, 400, 150, [.option, .shift]))
+    }
+
+    @Test func canvasFitsTightlyAroundEverything() {
+        model.selectAll()
+        drag((400, 300), (200, 150))
+        #expect(model.visible == CGRect(x: 0, y: 0, width: 200, height: 150))
+        // Rotated too: the corners touch the edges while it shrinks.
+        guard var layer = model.layer else { return }
+        layer.angle = -.pi / 4
+        layer.resize(.topRight, by: CGSize(width: -60, height: 0), keepRatio: true)
+        model.setLayer(layer)
+        #expect(model.visible == layer.pixelBounds)
+        key(enter)
+        #expect(model.document.canvas == layer.pixelBounds)
+        model.undo()
+        #expect(model.document.canvas == CGRect(x: 0, y: 0, width: 400, height: 300))
+
+        // With something left beside it the canvas stays.
+        model.tool = .area
+        model.selection = CGRect(x: 0, y: 0, width: 200, height: 300)
+        drag((200, 300), (100, 150))
+        #expect(model.visible == model.document.canvas && model.visible.width == 400)
+    }
+
     @Test func textIsWrittenInADrawnBox() {
         model.tool = .text
         drag((50, 50), (170, 90))
