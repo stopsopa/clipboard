@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.3.0](https://github.com/stopsopaorg/clipboard/compare/v1.2.0...v1.3.0) (2027-01-01)
+
+
+### Features
+
+* **editor:** join images, select areas and add review tools ([d29a6d7](https://github.com/stopsopaorg/clipboard/commit/d29a6d78f0b53e281628e19ddc7bd00fbbbe297d))
+* **editor:** make every shape easy to select and resize ([02892a6](https://github.com/stopsopaorg/clipboard/commit/02892a6b29e77bd7b4be7e4f0632c6a0d0e8f56c))
+* **editor:** show the key of each tool under its icon ([c0ba4bb](https://github.com/stopsopaorg/clipboard/commit/c0ba4bb46a2986f71b776fff83537f1bd4cf6d3f))
+
+
+### Bug Fixes
+
+* **editor:** keep the image in sight while dragging at the edge ([4923cc2](https://github.com/stopsopaorg/clipboard/commit/4923cc27a27f35beaaca2874538f89945fab68c9))
+* **editor:** keep the whole image in view while rotating ([0511e04](https://github.com/stopsopaorg/clipboard/commit/0511e04a1e439dfad32126c817de7f6377886c4e))
+* **editor:** wrap the text while its box is made smaller ([a0ec539](https://github.com/stopsopaorg/clipboard/commit/a0ec539fc8711a3aea015c9e3e0aecf6b54f232c))
+* **editor:** write Enter and Esc instead of their symbols ([6b39bba](https://github.com/stopsopaorg/clipboard/commit/6b39bba563ac90e16cab33198d9b510cdbaffa91))
+* show tooltips almost immediately ([36425e3](https://github.com/stopsopaorg/clipboard/commit/36425e378f929067265a3a4dcbbf0cc722e79d72))
+
 ## [1.2.0](https://github.com/stopsopaorg/clipboard/compare/v1.1.0...v1.2.0) (2026-12-29)
 
 
