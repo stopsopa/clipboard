@@ -87,6 +87,7 @@ cat <<EEE
   xx dev    faster debug build, stays in this terminal, ctrl+c quits the app
   xx stop   quit the app
   xx build  only build, not needed before run / dev
+  xx permissions  Accessibility is allowed but has no effect: build, start over with it
 
   xx ghrunner start        start the self-hosted GitHub Actions runner of this mac (user ghrunner),
   xx ghrunner stop         stop it, or say whether it runs (status). Jobs for it wait in the queue
@@ -114,9 +115,23 @@ set -e
 set -e
 /bin/bash scripts/build-app.sh
 ${stopApp}
+# resets the permission only when the copy in /Applications had another signature. A problem there must not stop the start
+/bin/bash scripts/fix-permissions.sh || true
 open dist/Clipboard.app
 `,
       description: `release build, then (re)start the app in the background`,
+    },
+    [`permissions`]: {
+      command: `
+set -e
+/bin/bash scripts/build-app.sh
+${stopApp}
+# the app is started again also when the script fails
+trap 'open dist/Clipboard.app' EXIT
+/bin/bash scripts/fix-permissions.sh --reset
+`,
+      description: `Accessibility has no effect: release build, sign the copy in /Applications like dist/, remove the permission, restart the app. Then allow it once by hand  [scripts/fix-permissions.sh]`,
+      confirm: true,
     },
     [`dev`]: {
       command: `

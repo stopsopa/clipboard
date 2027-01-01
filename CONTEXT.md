@@ -30,6 +30,7 @@ Requires macOS 15.4+ (first version with `NSPasteboard.accessBehavior`), Apple s
 | `xx run` | release build, then replaces the running app. For everyday use |
 | `xx dev` | debug build attached to the terminal, ctrl+c quits the app |
 | `xx stop` | quits the app |
+| `xx permissions` | release build, signs the copy in `/Applications` like `dist/`, removes the Accessibility permission, restarts the app |
 | `xx build [debug]` | only builds and signs `dist/Clipboard.app` |
 | `xx test` | `swift test` |
 | `xx package` | release build + `.dmg` and `.zip` in `dist/` |
@@ -314,6 +315,9 @@ Settings (Quit is in its General tab); the version label is next to it.
   `build-app.sh` signs with the first identity of the keychain so local rebuilds keep the permissions. Released
   builds are ad-hoc signed: permissions have to be granted again after every update (see `RELEASE.md`).
   Everything written into the bundle must happen before `codesign`.
+  A release in `/Applications` has the same bundle id as `dist/` but another signature, so the two take the
+  permission from each other. `scripts/fix-permissions.sh` (part of `xx run`) signs the installed copy like `dist/`.
+  It removes the permission only when it had to sign: never make `xx run` reset it every time.
 - **Own content marker.** Every write to the clipboard goes through `Paster.write`, which adds the marker type.
   Without it the monitor would record the app's own pastes (also the transformed ones).
 - **Row heights are computed, not measured.** `RowLayout` gives the height from the number of lines or the
